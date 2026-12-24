@@ -85,7 +85,7 @@ namespace ShuQi.VR
             pauseCanvas.gameObject.SetActive(showPause);
             resumeButton.interactable=!unsafeTracking;
             pauseStatus.text=unsafeTracking ? "追踪或应用焦点已中断\n恢复佩戴后，松开握持键、扳机和摇杆继续。" : waitingForRelease ? "请松开握持键、扳机与摇杆，再继续操作。" : "操作已暂停\n右手 B 键或点击继续。\n" + saveMessage;
-            if(ManualPause && !unsafeTracking && TrainingSession.Current) pauseStatus.text=TrainingSession.Current.Record.caseId+" · "+TrainingSession.Current.Record.mode+"\n"+pauseStatus.text;
+            if(ManualPause && !unsafeTracking && TrainingSession.Current) pauseStatus.text=TrainingSession.Current.Record.DisplayCase+" · "+TrainingSession.Current.Record.mode+"\n"+pauseStatus.text;
             if(TrainingSession.Current && !string.IsNullOrEmpty(TrainingSession.Current.LoadingError)) pauseStatus.text+="\n"+TrainingSession.Current.LoadingError;
 
             bool left=HallRecords.Progress.leftHanded;

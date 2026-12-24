@@ -5,6 +5,13 @@ using UnityEngine;
 
 namespace ShuQi.VR
 {
+    [Serializable] public sealed class DrillRecord
+    {
+        public int attempts, completions;
+        public bool lastCompleted;
+        public bool Valid => attempts>=0 && completions>=0 && completions<=attempts && (!lastCompleted || completions>0);
+    }
+
     [Serializable] public sealed class HallProgress
     {
         public int version = 1;
@@ -12,6 +19,7 @@ namespace ShuQi.VR
         public float benchOffset;
         public int attempts, completions;
         public bool pickedUp, rotated, handedOver, placed;
+        public DrillRecord assembly=new DrillRecord(), transfer=new DrillRecord(), cutting=new DrillRecord();
     }
 
     [Serializable] public sealed class TrainingEvent
@@ -22,6 +30,9 @@ namespace ShuQi.VR
 
     [Serializable] public sealed class TrainingRecord
     {
+        // Keep the original archive key when displaying the procedure/return visit case.
+        public const string CaseLabel = "LIP-UB-01";
+        public string DisplayCase => caseId == "CASE01" ? CaseLabel : caseId;
         public string id, caseId = "CASE01", mode, startedUtc, status = "进行中";
         public float elapsedSeconds;
         public List<TrainingEvent> events = new List<TrainingEvent>();
@@ -38,12 +49,28 @@ namespace ShuQi.VR
         public static HallProgress Progress { get; private set; } = new HallProgress();
         public static List<TrainingRecord> Records { get; private set; } = new List<TrainingRecord>();
         public static string LastError { get; private set; }
-        public static string SaveDirectory => Path.Combine(Application.persistentDataPath, "ShuQi");
+#if UNITY_EDITOR
+        static bool testRun;
+#endif
+        public static string SaveDirectory
+        {
+            get
+            {
+#if UNITY_EDITOR
+                if(testRun) return Path.GetFullPath("Temp/LearningHallChecks/TestRecords");
+#endif
+                return Path.Combine(Application.persistentDataPath, "ShuQi");
+            }
+        }
         static bool loaded, damagedProgress, damagedArchive;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         static void ResetStatics()
         {
+#if UNITY_EDITOR
+            // Keep using the isolated path during teardown, after the test marker is gone.
+            testRun=File.Exists("Temp/HallRuntimeCheck.active");
+#endif
             loaded = damagedProgress = damagedArchive = false;
             Progress = new HallProgress(); Records = new List<TrainingRecord>(); LastError = null;
         }
@@ -53,6 +80,10 @@ namespace ShuQi.VR
             if (loaded) return;
             loaded = true;
             Progress = Read<HallProgress>("hall.json", ValidateProgress, out damagedProgress) ?? new HallProgress();
+            // Version 1 files saved before the three drills have no per-tool records.
+            Progress.assembly ??= new DrillRecord();
+            Progress.transfer ??= new DrillRecord();
+            Progress.cutting ??= new DrillRecord();
             var archive = Read<TrainingArchive>("sessions.json", ValidateArchive, out damagedArchive);
             Records = archive != null ? archive.records : new List<TrainingRecord>();
             foreach (var record in Records)
@@ -77,7 +108,9 @@ namespace ShuQi.VR
             return null;
         }
 
-        static bool ValidateProgress(HallProgress p) => p.version == 1 && p.attempts >= 0 && p.completions >= 0 && p.completions <= p.attempts && !float.IsNaN(p.benchOffset) && !float.IsInfinity(p.benchOffset) && Mathf.Abs(p.benchOffset) <= .251f;
+        static bool ValidateProgress(HallProgress p) => p.version == 1 && p.attempts >= 0 && p.completions >= 0 && p.completions <= p.attempts
+            && p.assembly?.Valid!=false && p.transfer?.Valid!=false && p.cutting?.Valid!=false
+            && !float.IsNaN(p.benchOffset) && !float.IsInfinity(p.benchOffset) && Mathf.Abs(p.benchOffset) <= .251f;
         static bool ValidateArchive(TrainingArchive a)
         {
             if (a.version != 1 || a.records == null) return false;

@@ -14,6 +14,7 @@ namespace ShuQi.VR
         public ScrollRect detailScroll;
         public HallTool[] tools;
         public HallTool PracticeTool;
+        public InstrumentDrills drills;
         public bool PracticeActive { get; private set; }
         public string Mode { get; private set; } = "引导学习";
         public bool IsLoading => TrainingSession.Current && TrainingSession.Current.IsLoading;
@@ -61,13 +62,18 @@ namespace ShuQi.VR
         {
             startButton.interactable=!IsLoading;
             if(TrainingSession.Current && !string.IsNullOrEmpty(TrainingSession.Current.LoadingError)) SetNotice(TrainingSession.Current.LoadingError);
-            if(PracticeActive) UpdatePracticeText();
         }
         public void SetNotice(string message) { statusMessage=message; if(notice) notice.text=message; }
         void Page(GameObject page)
         {
+            bool leavingPractice=practicePage.activeSelf && page!=practicePage;
             homePage.SetActive(page==homePage); detailPage.SetActive(page==detailPage); calibrationPage.SetActive(page==calibrationPage); practicePage.SetActive(page==practicePage);
-            if(page!=practicePage && PracticeActive) { PracticeActive=false; rotationTarget.gameObject.SetActive(false); HallRecords.SaveProgress(); }
+            if(leavingPractice)
+            {
+                PracticeActive=false; rotationTarget.gameObject.SetActive(false);
+                drills.StopRound();
+                if(!HallRecords.SaveProgress()) SetNotice(HallRecords.LastError);
+            }
         }
         public void ShowHome() { Page(homePage); }
         public void SelectMode(string mode)
@@ -82,13 +88,13 @@ namespace ShuQi.VR
         {
             if(IsLoading) return;
             if(!HallRecords.SaveProgress()) { SetNotice(HallRecords.LastError); return; }
-            PracticeActive=false; rotationTarget.gameObject.SetActive(false);
+            PracticeActive=false; rotationTarget.gameObject.SetActive(false); drills.StopRound();
             TrainingSession.Begin(Mode).LoadProcedure(); SetNotice("正在保存并载入小手术操作室…");
         }
         public void ShowCase()
         {
             Page(detailPage); reviewActions.SetActive(false); detailTitle.text="S01 认识病例与训练目标";
-            SetDetail("标准病例 CASE01\n成人，上背部单发浅表脂肪瘤；已完成术前评估，适合局麻切除的教学病例。\n\n你将扮演学习中的术者，与虚拟护士配合，从术前准备一直体验到术后复诊。\n\n全过程概览\n01 准备与核查 → 02 切除与标本处理 → 03 关闭创口 → 04 术后照护与复诊\n\n引导学习：提供逐步提示。\n自主练习：保留求助和安全提示，减少主动引导。\n\n手柄操作\n握持键：近距抓取 / 松开释放；扳机：点击 UI。\n左摇杆移动；右摇杆左右转向；右摇杆按住瞄准瞬移、松开落地。\n右手 B 键：暂停 / 继续。\n\n本页为待医学审核的教学简介，不替代真实临床培训。\n查看介绍和完成大厅练习均不作为进入手术的条件。");
+            SetDetail("标准病例 " + TrainingRecord.CaseLabel + "\n成人，上背部单发浅表脂肪瘤；已完成术前评估，适合局麻切除的教学病例。\n\n你将扮演学习中的术者，与虚拟护士配合，从术前准备一直体验到术后复诊。\n\n全过程概览\n01 准备与核查 → 02 切除与标本处理 → 03 关闭创口 → 04 术后照护与复诊\n\n引导学习：提供逐步提示。\n自主练习：保留求助和安全提示，减少主动引导。\n\n手柄操作\n握持键：近距抓取 / 松开释放；扳机：空手点击面板按钮，握住镊子或剪刀时控制开合。\n左摇杆移动；右摇杆左右转向；右摇杆按住瞄准瞬移、松开落地。\n右手 B 键：暂停 / 继续。\n\n本页为待医学审核的教学简介，不替代真实临床培训。\n查看介绍和完成大厅练习均不作为进入手术的条件。");
         }
         void SetDetail(string text)
         {
@@ -122,20 +128,40 @@ namespace ShuQi.VR
             if(AnyHeld()) { SetNotice("请先放下器械，再重定位。"); return; }
             rig.player.SetPosition(marker.position,marker.rotation); rig.teleporter.CancelTeleport(); SetNotice("已到达"+(marker==trainingStand?"训练站位":"大厅入口")+"。");
         }
-        public void ShowPractice() { Page(practicePage); UpdatePracticeText(); }
+        public void ShowPractice()
+        {
+            Page(practicePage);
+            drills.Select(Drill.Basic);
+            UpdatePracticeText();
+            SetNotice("选择基础或专项练习，点击开始才计次。练习不计入手术成绩。");
+        }
+        public void SelectDrill(Drill kind)
+        {
+            if(kind==drills.Selected || HallRigUI.GameplayPaused) return;
+            if(AnyHeld()) { SetNotice("请先放下器械，再切换项目。"); return; }
+            PracticeActive=false; attemptCompleted=false;
+            rotationTarget.gameObject.SetActive(false);
+            drills.Select(kind);
+            if(kind==Drill.Basic) UpdatePracticeText();
+            else drills.ShowInstructions();
+            SetNotice("切换项目结束上一轮。复位不计次，重试会开启新一轮。");
+        }
         public void StartPractice()
         {
+            if(HallRigUI.GameplayPaused || !practicePage.activeInHierarchy) return;
             if(PracticeActive && !attemptCompleted) { SetNotice("本轮正在进行；可复位器械继续练习。"); return; }
             if(AnyHeld()) { SetNotice("请先放下器械，再开始一轮练习。"); return; }
+            if(drills.Selected!=Drill.Basic) { drills.Begin(); return; }
             foreach(var tool in tools) { tool.ResetTool(); tool.BeginAttempt(); }
             HallRecords.Progress.attempts++; attemptCompleted=false; PracticeActive=true;
             rotationTarget.rotation=Quaternion.Euler(0,0,90)*PracticeTool.home.rotation;
             rotationTarget.gameObject.SetActive(true);
-            Save(); UpdatePracticeText();
+            drills.RefreshTabs(); Save(); UpdatePracticeText();
         }
         public void ResetTools()
         {
             bool all=true; foreach(var tool in tools) if(!tool.ResetTool()) all=false;
+            if(all) drills.ResetTargets();
             rig.player.handLeft.highlighter.ClearHighlights(); rig.player.handRight.highlighter.ClearHighlights();
             SetNotice(all?"未持有器械已归位；本轮进度和历史记录保留。":"已复位未持有器械；手中器械保持不动。");
         }
@@ -153,18 +179,18 @@ namespace ShuQi.VR
             if(complete && !attemptCompleted)
             {
                 attemptCompleted=true; HallRecords.Progress.placed=true; HallRecords.Progress.completions++;
-                rotationTarget.gameObject.SetActive(false); Save(); SetNotice("本轮基础练习完成。可以重试，也可以直接开始手术。");
+                rotationTarget.gameObject.SetActive(false); drills.RefreshTabs(); Save(); SetNotice("本轮基础练习完成。可以重试，也可以直接开始手术。");
             }
             else if(!complete) SetNotice("已放回；本轮还有旋转或换手动作未完成，可继续拿起练习。");
             UpdatePracticeText();
         }
         void UpdatePracticeText()
         {
-            var p=HallRecords.Progress;
             string Mark(bool ok)=>ok?"✓":"○";
-            practiceStatus.text="S03 基础练习（不计入手术成绩）\n\n示教器械："+PracticeTool.toolName+"\n"+
-                (PracticeActive?Mark(PracticeTool.TouchedThisAttempt)+" 近距拿起器械\n"+Mark(PracticeTool.RotatedThisAttempt)+" 转向悬浮示意轮廓，保持片刻\n"+Mark(PracticeTool.HandedThisAttempt)+" 从一只手换到另一只手\n"+Mark(attemptCompleted)+" 松手放回同名归位区\n":"点击“开始 / 重试”记录一轮基础练习。\n也可直接自由拿取台上器械。\n")+
-                "\n历史尝试："+p.attempts+" 次　完成："+p.completions+" 次\n"+(attemptCompleted?"本轮已完成，可重试或进入手术。":"可随时回主页或开始手术，不设解锁门槛。");
+            practiceStatus.text="基础练习    /    "+PracticeTool.toolName+"    练习不计入手术成绩\n\n"+
+                Mark(PracticeActive && PracticeTool.TouchedThisAttempt)+" 近距拿起       "+Mark(PracticeActive && PracticeTool.RotatedThisAttempt)+" 旋转对准金色示意并保持片刻\n"+
+                Mark(PracticeActive && PracticeTool.HandedThisAttempt)+" 双手交接       "+Mark(PracticeActive && attemptCompleted)+" 松手放回同名归位区\n\n"+
+                (!PracticeActive?"可自由操作器械。点击“开始 / 重试”记录本轮。":attemptCompleted?"本轮完成，可重试或选择专项练习。":"正在练习。握持键拿起或放下，扳机控制开合。");
         }
         public void ShowReview()
         {
@@ -182,7 +208,7 @@ namespace ShuQi.VR
             var r=HallRecords.Records[reportIndex];
             var text=new StringBuilder();
             text.AppendLine("记录 "+(reportIndex+1)+" / "+HallRecords.Records.Count+"　"+r.id);
-            text.AppendLine(r.caseId+"　"+r.mode+"　"+r.status);
+            text.AppendLine(r.DisplayCase+"　"+r.mode+"　"+r.status);
             text.AppendLine("开始（UTC）："+r.startedUtc+"\n有效训练时间："+r.elapsedSeconds.ToString("F1")+" 秒\n");
             text.AppendLine("过程事件（来自实际流程接口）");
             foreach(var e in r.events) text.AppendLine(e.seconds.ToString("F1")+"s　"+e.step+" ["+e.kind+"] "+e.message);

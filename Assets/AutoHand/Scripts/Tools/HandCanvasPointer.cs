@@ -198,6 +198,9 @@ namespace Autohand
             UpdateLine();
         }
 
+        protected virtual Vector3 LineOrigin => transform.position;
+        protected virtual Vector3 LineEnd(RaycastResult hit) => transform.position + currentSmoothForward * hit.distance;
+
         protected virtual void UpdateLine()
         {
 
@@ -215,7 +218,7 @@ namespace Autohand
 
             if (data.pointerCurrentRaycast.gameObject != null && !hover){
                 lastHit = CreateRaycast(targetLength);
-                Vector3 endPosition = transform.position + (currentSmoothForward * targetLength);
+                Vector3 endPosition = LineEnd(data.pointerCurrentRaycast);
                 if (lastHit.collider) endPosition = lastHit.point;
 
 
@@ -252,7 +255,7 @@ namespace Autohand
             if(hover) {
                 lastHit = CreateRaycast(targetLength);
 
-                Vector3 endPosition = transform.position + (currentSmoothForward * targetLength);
+                Vector3 endPosition = LineEnd(data.pointerCurrentRaycast);
 
                 //Handle the hitmarker
                 hitPointMarker.transform.position = endPosition;
@@ -265,8 +268,9 @@ namespace Autohand
                 }
 
                 //Handle the line renderer
+                var origin = LineOrigin;
                 for(int i = 0; i < lineSegements; i++) {
-                    lineRenderer.SetPosition(i, Vector3.Lerp(transform.position, endPosition, i/ (lineSegements-1)));
+                    lineRenderer.SetPosition(i, Vector3.Lerp(origin, endPosition, i/ (lineSegements-1)));
                 }
             }
 

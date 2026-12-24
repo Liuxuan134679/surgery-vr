@@ -49,6 +49,17 @@ namespace ShuQi.VR
             HallRecords.SaveSessions();
         }
 
+        // Only advance a procedure checkpoint once its event is on disk.
+        public bool TryStep(string step, string message, string kind)
+        {
+            if (IsLoading || Record == null || Record.status != "进行中") return false;
+            var entry = new TrainingEvent { step=step, message=message, kind=kind, seconds=Record.elapsedSeconds };
+            Record.events.Add(entry);
+            if (HallRecords.SaveSessions()) return true;
+            Record.events.Remove(entry);
+            return false;
+        }
+
         public bool Complete()
         {
             if (Record == null || Record.status != "进行中") return false;

@@ -4957,7 +4957,7 @@ LineRenderer:
         outWeight: 0.33333334
       - serializedVersion: 3
         time: 1
-        value: 0.0012
+        value: 0.004
         inSlope: 0
         outSlope: 0
         tangentMode: 0

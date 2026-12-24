@@ -1,5 +1,6 @@
 using Autohand;
 using UnityEngine;
+using UnityEngine.EventSystems;
 
 namespace ShuQi.VR
 {
@@ -8,16 +9,15 @@ namespace ShuQi.VR
     {
         public Finger finger;
 
+        // TEST / RobotHand (R) / GrabPointer. Apply the same local pose to either hand.
+        static readonly Quaternion GrabRotation = Quaternion.Euler(-9f, 0f, 0f);
+        protected override Vector3 LineEnd(RaycastResult hit) => hit.worldPosition;
+
         void FollowHand()
         {
-            if(!finger || !finger.hand || finger.isMissingReferences) return;
-            // Use the saved open pose as a palm-relative anchor without changing the animated fingers.
-            var pose=finger.poseData[(int)FingerPoseEnum.Open].poseRelativeMatrix;
-            var distal=finger.hand.transform.localToWorldMatrix * pose[(int)FingerJointEnum.knuckle]
-                * pose[(int)FingerJointEnum.middle] * pose[(int)FingerJointEnum.distal];
-            Vector3 tip=distal.MultiplyPoint3x4(pose[(int)FingerJointEnum.tip].GetColumn(3));
-            transform.SetPositionAndRotation(tip,
-                Quaternion.LookRotation(tip-(Vector3)distal.GetColumn(3), finger.hand.transform.up));
+            if(!finger || !finger.hand) return;
+            var hand = finger.hand.transform;
+            transform.SetPositionAndRotation(hand.TransformPoint(0f, .04f, 0f), hand.rotation * GrabRotation);
         }
 
         protected override void Preprocess()

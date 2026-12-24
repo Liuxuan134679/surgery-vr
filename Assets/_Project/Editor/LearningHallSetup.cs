@@ -40,6 +40,9 @@ namespace ShuQi.Editor
                 else if(command=="materials") FinishMaterials();
                 else if(command=="fingertip") ConfigureFingertipPointer();
                 else if(command=="rings") ConfigurePlacementRings();
+                else if(command=="scalpel") ConfigureScalpelAssembly();
+                else if(command=="instruments") ConfigureInstruments();
+                else if(command=="drills") ConfigureDrills();
                 else throw new ArgumentException("Unknown hall request");
                 File.WriteAllText(Work+"/command-result.txt","PASS "+command);
             }
@@ -94,6 +97,7 @@ namespace ShuQi.Editor
             hall.trainingStand=Group(feature,"Stand_Training").transform; hall.trainingStand.position=new Vector3(0,0,-.15f);
             ConfigureUI(scene,hall);
             ConfigureTools(scene,hall);
+            SetupDrills(hall);
             ConfigureCaseBoard(scene);
             var diagnostics=Find(scene,"LegacyDiagnostics_Preserved"); if(diagnostics) diagnostics.gameObject.SetActive(false);
             FixMaterials();
@@ -115,7 +119,7 @@ namespace ShuQi.Editor
                 driver.rightController=rig.GetComponentsInChildren<Transform>(true).Single(t=>t.name=="Right Controller");
                 var system=Group(root,"Hall EventSystem"); system.AddComponent<EventSystem>(); system.AddComponent<AutoInputModule>();
                 var pointer=Group(root,"UI Pointer"); pointer.layer=5;
-                var line=pointer.AddComponent<LineRenderer>(); line.useWorldSpace=true; line.positionCount=10; line.startWidth=.0025f; line.endWidth=.0012f;
+                var line=pointer.AddComponent<LineRenderer>(); line.useWorldSpace=true; line.positionCount=10; line.startWidth=.0025f; line.endWidth=.004f;
                 line.sharedMaterial=Material("HallUIRay",new Color(.15f,.95f,.86f),true); line.startColor=line.endColor=new Color(.15f,.95f,.86f); line.shadowCastingMode=ShadowCastingMode.Off; line.receiveShadows=false;
                 var marker=GameObject.CreatePrimitive(PrimitiveType.Sphere); marker.name="UI Cursor"; marker.transform.SetParent(pointer.transform,false); marker.transform.localScale=Vector3.one*.012f;
                 Object.DestroyImmediate(marker.GetComponent<Collider>()); marker.GetComponent<Renderer>().sharedMaterial=line.sharedMaterial;
@@ -139,7 +143,7 @@ namespace ShuQi.Editor
             finally { PrefabUtility.UnloadPrefabContents(rig); }
         }
 
-        [MenuItem("ShuQi/Learning Hall/Use Fingertip UI Ray")]
+        [MenuItem("ShuQi/Learning Hall/Use TEST GrabPointer UI Ray")]
         public static void ConfigureFingertipPointer()
         {
             var rig=PrefabUtility.LoadPrefabContents(RigPath);
@@ -181,7 +185,7 @@ namespace ShuQi.Editor
             hall.uiRoot=Rect(canvas.transform,"InteractiveHallUI",Vector2.zero,new Vector2(2180,1070));
             if(!canvas.GetComponent<GraphicRaycaster>()) canvas.gameObject.AddComponent<GraphicRaycaster>().blockingObjects=GraphicRaycaster.BlockingObjects.ThreeD;
             canvas.GetComponent<GraphicRaycaster>().blockingMask=UIBlockingMask();
-            var bg=Rect(hall.uiRoot,"Background",Vector2.zero,new Vector2(2180,1070)).gameObject.AddComponent<Image>(); bg.color=Ink; bg.raycastTarget=false;
+            var bg=Rect(hall.uiRoot,"Background",Vector2.zero,new Vector2(2180,1070)).gameObject.AddComponent<Image>(); bg.color=Ink; bg.raycastTarget=true;
             hall.homePage=Page(hall.uiRoot,"HomePage"); var home=hall.homePage.transform;
             Label(home,"Brand","术启  /  SURGICAL LEARNING HUB",new Vector2(-290,440),new Vector2(1400,80),43,TextAnchor.MiddleLeft);
             Button(home,"Save","保存",new Vector2(660,440),new Vector2(230,80)); Button(home,"Quit","退出",new Vector2(920,440),new Vector2(230,80));
@@ -229,6 +233,56 @@ namespace ShuQi.Editor
         {
             var renderers=obj.GetComponentsInChildren<Renderer>(true); Require(renderers.Length>0,"Model without renderers: "+obj.name);
             var b=renderers[0].bounds; foreach(var r in renderers.Skip(1)) b.Encapsulate(r.bounds); return b;
+        }
+        [MenuItem("ShuQi/Learning Hall/Configure Scalpel Assembly")]
+        public static void ConfigureScalpelAssembly()
+        {
+            Require(!EditorApplication.isPlaying,"Exit Play Mode first");
+            var scene=SceneManager.GetSceneByPath(ScenePath);
+            if(!scene.isLoaded) scene=EditorSceneManager.OpenScene(ScenePath,OpenSceneMode.Additive);
+            var hall=Find(scene,"LearningHallFeatures").GetComponent<LearningHallController>();
+            SetupScalpelAssembly(scene,hall);
+            EditorSceneManager.MarkSceneDirty(scene); Require(EditorSceneManager.SaveScene(scene),"Cannot save scalpel assembly");
+            ExportViews();
+        }
+        static void SetupScalpelAssembly(Scene scene,LearningHallController hall)
+        {
+            var handle=Find(scene,"Training_Scalpel").GetComponent<HallTool>();
+            var existing=handle.GetComponent<ScalpelAssembly>();
+            if(existing)
+            {
+                if(!existing.bladeHome) { existing.bladeHome=Group(handle.home,"BladeHome").transform; existing.bladeHome.SetPositionAndRotation(existing.blade.transform.position,existing.blade.transform.rotation); }
+                return;
+            }
+            var handleModel=handle.GetComponentsInChildren<Transform>(true).Single(t=>t.name=="SM_OPR_Scalpel_Handle_01");
+            var bladeModel=handle.GetComponentsInChildren<Transform>(true).Single(t=>t.name=="SM_OPR_Scalpel_01");
+            var bladeBounds=Bounds(bladeModel.gameObject);
+            var bladeRoot=Group(handle.transform.parent,"Training_ScalpelBlade").transform;
+            bladeRoot.SetPositionAndRotation(bladeBounds.center,handle.transform.rotation);
+            bladeModel.SetParent(bladeRoot,true);
+            foreach(var t in bladeRoot.GetComponentsInChildren<Transform>(true)) t.gameObject.layer=LayerMask.NameToLayer("Grabbable");
+            var bladeBox=bladeRoot.gameObject.AddComponent<BoxCollider>();
+            bladeBox.size=new Vector3(Mathf.Max(.008f,bladeBounds.size.x),Mathf.Max(.006f,bladeBounds.size.y),bladeBounds.size.z);
+            var body=bladeRoot.gameObject.AddComponent<Rigidbody>(); body.mass=.008f; body.drag=.15f; body.angularDrag=.8f;
+            body.collisionDetectionMode=CollisionDetectionMode.ContinuousDynamic; body.interpolation=RigidbodyInterpolation.Interpolate;
+            var blade=bladeRoot.gameObject.AddComponent<Grabbable>(); blade.singleHandOnly=true; blade.allowHeldSwapping=true; blade.throwPower=.35f; blade.makeChildrenGrabbable=true;
+            var handleBounds=Bounds(handleModel.gameObject); var handleBox=handle.GetComponent<BoxCollider>();
+            handleBox.center=handle.transform.InverseTransformPoint(handleBounds.center);
+            handleBox.size=new Vector3(Mathf.Max(.008f,handleBounds.size.x),Mathf.Max(.008f,handleBounds.size.y),handleBounds.size.z);
+            var assembly=handle.gameObject.AddComponent<ScalpelAssembly>(); assembly.handle=handle; assembly.blade=blade;
+            assembly.bladeHome=Group(handle.home,"BladeHome").transform; assembly.bladeHome.SetPositionAndRotation(bladeRoot.position,bladeRoot.rotation);
+            var socket=Group(handle.transform,"BladeSocket").AddComponent<PlacePoint>(); assembly.socket=socket;
+            // Model-local tongue and slot centres measured from these two imported meshes.
+            Vector3 tongue=handleModel.TransformPoint(new Vector3(-.0475f,.003f,-.0019f));
+            Vector3 slot=bladeModel.TransformPoint(new Vector3(-.1829f,.000428f,0));
+            Quaternion alignment=handleModel.rotation*Quaternion.Inverse(bladeModel.rotation);
+            socket.transform.SetPositionAndRotation(tongue-alignment*(slot-bladeRoot.position),alignment*bladeRoot.rotation);
+            socket.placedOffset=socket.transform; socket.placeRadius=.028f;
+            socket.grabbablePlacePoint=false; socket.heldPlaceOnly=true; socket.forcePlace=true; socket.forceHandRelease=true;
+            socket.parentOnPlace=true; socket.disableRigidbodyOnPlace=true; socket.disableGrabOnPlace=true;
+            socket.disablePlacePointOnPlace=false; socket.makePlacedKinematic=false;
+            socket.onlyAllows=new List<Grabbable>{blade}; socket.dontAllows=new List<Grabbable>();
+            socket.placeNames=socket.blacklistNames=Array.Empty<string>(); socket.placeLayers=LayerMask.GetMask("Grabbable");
         }
         static Material Material(string name,Color color,bool unlit=false)
         {
@@ -287,12 +341,49 @@ namespace ShuQi.Editor
             SetPlacementRing(tool.slotRenderer);
             return tool;
         }
+        [MenuItem("ShuQi/Learning Hall/Configure Trigger Instruments")]
+        public static void ConfigureInstruments()
+        {
+            Require(!EditorApplication.isPlaying,"Exit Play Mode first");
+            var scene=SceneManager.GetSceneByPath(ScenePath);
+            if(!scene.isLoaded) scene=EditorSceneManager.OpenScene(ScenePath,OpenSceneMode.Additive);
+            var hall=Find(scene,"LearningHallFeatures").GetComponent<LearningHallController>();
+            SetupJaws(hall.tools[1],true);
+            SetupJaws(hall.tools[2],false);
+            hall.uiRoot.Find("Background").GetComponent<Image>().raycastTarget=true;
+            EditorSceneManager.MarkSceneDirty(scene);
+            Require(EditorSceneManager.SaveScene(scene),"Cannot save instrument configuration");
+        }
+        static void SetupJaws(HallTool tool,bool forceps)
+        {
+            if(tool.jaws) return;
+            var model=tool.GetComponentInChildren<LODGroup>(true);
+            var source=model.GetLODs()[0].renderers[0];
+            var path="Assets/_Project/art/LearningHall/"+(forceps?"Forceps":"Scissors")+"Jaws.asset";
+            var mesh=AssetDatabase.LoadAssetAtPath<Mesh>(path);
+            Require(mesh && mesh.blendShapeCount==1 && mesh.GetBlendShapeName(0)=="Open","Missing instrument mesh: "+path);
+            // Recenter the grab body without disturbing the authored model or the placement ring.
+            var world=model.transform.position;
+            tool.transform.position=tool.home.position;
+            model.transform.position=world;
+            tool.GetComponent<BoxCollider>().center=tool.transform.InverseTransformPoint(source.bounds.center);
+            var jaws=Group(model.transform,"TriggerJaws").AddComponent<SkinnedMeshRenderer>();
+            jaws.gameObject.layer=tool.gameObject.layer;
+            jaws.sharedMesh=mesh; jaws.sharedMaterials=source.sharedMaterials;
+            jaws.localBounds=mesh.bounds;
+            jaws.SetBlendShapeWeight(0,forceps?100f:0f);
+            foreach(var r in model.GetComponentsInChildren<MeshRenderer>(true)) r.enabled=false;
+            model.SetLODs(new[]{new LOD(0,new Renderer[]{jaws})});
+            model.RecalculateBounds();
+            tool.jaws=jaws;
+        }
         static void ConfigureTools(Scene scene,LearningHallController hall)
         {
             var previous=hall.bench.Find("HallPlacementTargets"); if(previous) Object.DestroyImmediate(previous.gameObject);
             var homes=Group(hall.bench,"HallPlacementTargets").transform;
             hall.tools=new[]{MakeTool(scene,hall,"Scalpel_Assembly_Layout","Training_Scalpel","手术刀（示教）",homes),MakeTool(scene,hall,"SM_OPR_Thumb_Tissue_Forceps_01","Training_Forceps","镊子（示教）",homes),MakeTool(scene,hall,"SM_OPR_Surgical_Scissors_01","Training_Scissors","剪刀（示教）",homes)};
             hall.PracticeTool=hall.tools[1];
+            SetupScalpelAssembly(scene,hall);
             var mat=Find(scene,"TrainingMat");
             if(mat && !mat.GetComponent<BoxCollider>()) mat.gameObject.AddComponent<BoxCollider>();
             foreach(var table in hall.bench.Cast<Transform>().Where(t=>t.name.StartsWith("SM_OPR_Table_02")))
@@ -304,10 +395,100 @@ namespace ShuQi.Editor
             var floor=Find(scene,"LearningHallRoot").Find("01_RoomShell_PrimitivePlaceholder/Floor"); floor.gameObject.layer=LayerMask.NameToLayer("TeleportFloor");
             var target=Group(homes,"RotationTarget").transform; target.position=new Vector3(.18f,1.3f,.32f); target.rotation=Quaternion.Euler(0,0,90);
             hall.rotationTarget=target;
+            SetupJaws(hall.tools[1],true);
+            SetupJaws(hall.tools[2],false);
             var ghost=Object.Instantiate(hall.PracticeTool.transform.GetChild(0).gameObject,target,false); ghost.name="方向示意_待教学美术替换";
             foreach(var renderer in ghost.GetComponentsInChildren<Renderer>(true)) renderer.sharedMaterials=renderer.sharedMaterials.Select(_=>Material("RotationTarget",new Color(.96f,.7f,.2f),true)).ToArray();
             target.gameObject.SetActive(false);
         }
+        static void ConfigureDrills()
+        {
+            var scene=SceneManager.GetSceneByPath(ScenePath);
+            Require(scene.isLoaded && !scene.isDirty,"Open the saved learning hall first");
+            var hall=Find(scene,"LearningHallFeatures").GetComponent<LearningHallController>();
+            font=hall.practiceStatus.font;
+            if(hall.drills) PositionDrills(hall.drills);
+            else SetupDrills(hall);
+            EditorSceneManager.MarkSceneDirty(scene);
+            Require(EditorSceneManager.SaveScene(scene),"Could not save instrument drills");
+            AssetDatabase.SaveAssets();
+        }
+
+        static void SetupDrills(LearningHallController hall)
+        {
+            var d=hall.drills=hall.gameObject.AddComponent<InstrumentDrills>();
+            d.hall=hall;
+            var page=hall.practicePage.transform;
+            d.tabs=new Button[4];
+            string[] names={"Basic","Assembly","Transfer","Cutting"};
+            string[] labels={"基础练习","手术刀组装","镊子夹取","剪刀剪切"};
+            for(int i=0;i<names.Length;i++)
+            {
+                var b=d.tabs[i]=Button(page,"Drill"+names[i],labels[i],new Vector2(-765+510*i,395),new Vector2(480,170));
+                b.GetComponentInChildren<Text>(true).fontSize=36;
+            }
+            d.startLabel=page.Find("StartPractice/Label").GetComponent<Text>();
+            hall.practiceStatus.rectTransform.anchoredPosition=new Vector2(0,12);
+            hall.practiceStatus.rectTransform.sizeDelta=new Vector2(1910,490);
+            hall.practiceStatus.fontSize=43;
+            hall.practiceStatus.text="请选择练习项目";
+            // Keep the rotation example below the main panel from the entrance.
+            hall.rotationTarget.localPosition=new Vector3(.18f,1.145f,.48f);
+            var root=Group(hall.bench,"InstrumentDrills").transform;
+            var metal=Material("PracticeSteel",new Color(.44f,.62f,.67f));
+            var ink=Material("PracticeInset",new Color(.045f,.15f,.21f));
+            var white=Material("PracticeWhite",new Color(.94f,.97f,.96f));
+            d.targetMaterial=Material("PracticeGold",new Color(1f,.60f,.08f),true);
+            d.readyMaterial=Material("PracticeMint",new Color(.12f,1f,.52f),true);
+            Transform Anchor(Transform parent,string name,Vector3 local)
+            {
+                var t=Group(parent,name).transform; t.localPosition=local; return t;
+            }
+            Transform Shape(Transform parent,string name,PrimitiveType type,Vector3 position,Vector3 size,Material mat)
+            {
+                var o=GameObject.CreatePrimitive(type); o.name=name;
+                Object.DestroyImmediate(o.GetComponent<Collider>());
+                o.transform.SetParent(parent,false); o.transform.localPosition=position; o.transform.localScale=size;
+                var visual=o.GetComponent<Renderer>(); visual.sharedMaterial=mat; visual.shadowCastingMode=ShadowCastingMode.Off;
+                return o.transform;
+            }
+            Transform Disc(Transform parent,string name,float y,float diameter,float height,Material mat)
+                => Shape(parent,name,PrimitiveType.Cylinder,Vector3.up*y,new Vector3(diameter,height*.5f,diameter),mat);
+            d.cottonStation=Anchor(root,"CottonTransfer",new Vector3(.156f,0,0));
+            Disc(d.cottonStation,"Pedestal",.012f,.071f,.024f,metal);
+            Disc(d.cottonStation,"Pad",.026f,.064f,.004f,ink);
+            d.cottonHome=Anchor(d.cottonStation,"CottonHome",new Vector3(0,.04f,0));
+            d.cotton=Shape(d.cottonStation,"CottonBall",PrimitiveType.Sphere,d.cottonHome.localPosition,Vector3.one*.024f,white);
+            d.targetDish=Anchor(d.cottonStation,"TargetDish",Vector3.zero);
+            Disc(d.targetDish,"Base",-.007f,.146f,.012f,metal);
+            Disc(d.targetDish,"Tray",-.001f,.134f,.002f,ink);
+            d.dishRing=Disc(d.targetDish,"DropRing",.001f,.14f,.002f,d.targetMaterial).GetComponent<Renderer>();
+            d.dishRing.GetComponent<MeshFilter>().sharedMesh=hall.PracticeTool.slotRenderer.GetComponent<MeshFilter>().sharedMesh;
+            d.dishRing.transform.localScale=new Vector3(.143f,.003f,.143f);
+            d.cottonStation.gameObject.SetActive(false);
+
+            d.cutStation=Anchor(root,"ThreadCutting",Vector3.zero);
+            Shape(d.cutStation,"Base",PrimitiveType.Cube,new Vector3(.056f,.007f,0),new Vector3(.18f,.014f,.085f),metal);
+            Shape(d.cutStation,"Post",PrimitiveType.Cylinder,new Vector3(.12f,.122f,0),new Vector3(.014f,.114f,.014f),ink);
+            Shape(d.cutStation,"Arm",PrimitiveType.Cube,new Vector3(.059f,.235f,0),new Vector3(.148f,.014f,.024f),metal);
+            d.upperStrand=Anchor(d.cutStation,"UpperStrand",Vector3.up*.228f);
+            d.lowerStrand=Anchor(d.cutStation,"LowerStrand",Vector3.up*.014f);
+            Disc(d.upperStrand,"Thread",-.0535f,.0045f,.107f,white);
+            Disc(d.lowerStrand,"Thread",.0535f,.0045f,.107f,white);
+            d.cutMark=Disc(d.cutStation,"CutHere",.121f,.008f,.044f,d.targetMaterial);
+            d.cutBand=d.cutMark.GetComponent<Renderer>();
+            d.cutStation.gameObject.SetActive(false);
+            PositionDrills(d);
+        }
+        static void PositionDrills(InstrumentDrills d)
+        {
+            // Fit between the existing forceps and scissors labels on the near edge.
+            float y=d.hall.PracticeTool.slotRenderer.transform.position.y;
+            d.cottonStation.parent.position=new Vector3(0,y,.46f);
+            d.targetDish.localPosition=new Vector3(.269f,.013f,0);
+            d.cutStation.localPosition=new Vector3(.396f,0,0);
+        }
+
         static void ConfigureCaseBoard(Scene scene)
         {
             var summary=Find(scene,"CaseSummary");
@@ -369,16 +550,32 @@ namespace ShuQi.Editor
                     Require(rig.GetComponentsInChildren<HandDistanceGrabber>(true).Length==0,"Distance grabbing was introduced");
                     Require(rig.GetComponentsInChildren<Hand>(true).Length==2,"Hand models missing");
                     var pointer=rig.GetComponentInChildren<FingertipUIPointer>(true);
-                    Require(pointer && pointer.finger && !pointer.useSmoothing,"Fingertip UI ray missing: "+name);
+                    Require(pointer && pointer.finger && !pointer.useSmoothing,"Hand UI ray missing: "+name);
                     foreach(var hand in rig.GetComponentsInChildren<Hand>(true))
                     {
                         var index=hand.fingers.Single(f=>f.fingerType==FingerEnum.index);
                         Require(!index.isMissingReferences && Vector3.Distance(index.tip.position,index.distalJoint.position)>.001f,"Index fingertip setup invalid: "+hand.name);
-                        Require(index.IsPoseSaved(FingerPoseEnum.Open) && index.poseData[(int)FingerPoseEnum.Open].poseRelativeMatrix.Length==4,"Open index pose missing for fixed UI ray: "+hand.name);
+                        Require(index.IsPoseSaved(FingerPoseEnum.Open) && index.poseData[(int)FingerPoseEnum.Open].poseRelativeMatrix.Length==4,"Open index pose missing: "+hand.name);
                     }
                     if(name=="学习大厅")
                     {
                         var hall=Find(scene,"LearningHallFeatures").GetComponent<LearningHallController>(); Require(hall && hall.tools.Length==3,"Hall configuration missing");
+                        var drills=hall.drills;
+                        Require(drills && drills.hall==hall && drills.tabs.Length==4 && drills.tabs.All(b=>b && b.GetComponentInChildren<Text>(true)) && drills.startLabel,"Drill tabs missing");
+                        Require(drills.cotton && drills.targetDish && drills.dishRing && drills.cottonHome && drills.cutMark && drills.upperStrand && drills.lowerStrand && drills.cutBand && drills.targetMaterial && drills.readyMaterial,"Drill props missing");
+                        Require(drills.cottonStation.IsChildOf(hall.bench) && drills.cutStation.IsChildOf(hall.bench) && !drills.cottonStation.gameObject.activeSelf && !drills.cutStation.gameObject.activeSelf,"Invalid drill bench");
+                        reports.Add("PASS four practice tabs, transfer and cut targets attached to the bench");
+                        Require(hall.uiRoot.Find("Background").GetComponent<Image>().raycastTarget,"Hall panel does not receive rays");
+                        foreach(var tool in hall.tools.Skip(1))
+                        {
+                            Require(tool.jaws && tool.jaws.sharedMesh && tool.jaws.sharedMesh.blendShapeCount==1,"Missing moving jaws: "+tool.name);
+                            Require(tool.GetComponentsInChildren<Renderer>().Count(r=>r.enabled)==1,"Duplicate tool geometry: "+tool.name);
+                            Require(Vector3.Distance(tool.GetComponent<BoxCollider>().bounds.center,tool.jaws.bounds.center)<.003f,"Grab collider offset: "+tool.name);
+                        }
+                        var assembly=hall.tools[0].GetComponent<ScalpelAssembly>();
+                        Require(assembly && assembly.blade && assembly.bladeHome && assembly.socket && assembly.socket.onlyAllows.SequenceEqual(new[]{assembly.blade}),"Scalpel assembly references incomplete");
+                        Require(assembly.socket.forcePlace && assembly.socket.forceHandRelease && assembly.socket.heldPlaceOnly && assembly.socket.disableRigidbodyOnPlace && assembly.socket.disableGrabOnPlace,"Scalpel snap/lock configuration invalid");
+                        Require(!assembly.blade.transform.IsChildOf(assembly.handle.transform) && assembly.blade.GetComponent<Rigidbody>() && assembly.blade.GetComponent<BoxCollider>(),"Detached blade physics incomplete");
                         foreach(var tool in hall.tools)
                         {
                             Require(tool && tool.home && tool.GetComponent<Rigidbody>() && tool.GetComponent<Grabbable>(),"Tool interaction incomplete");

@@ -15,6 +15,7 @@ using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 using UnityEngine.XR.Interaction.Toolkit.Inputs.Simulation;
 
+[DefaultExecutionOrder(12000)]
 public sealed class HallRuntimeCheck : MonoBehaviour
 {
     static readonly string Work=Path.GetFullPath("Temp/LearningHallChecks");
@@ -58,13 +59,23 @@ public sealed class HallRuntimeCheck : MonoBehaviour
         throw new Exception(message);
     }
     void Pass(string name) { passed.Add(name); File.WriteAllLines(Work+"/runtime-progress.txt",passed); }
-    void Capture(string name,bool showHands=false)
+    void Capture(string name,bool showHands=false,Transform focus=null,Transform station=null,Transform lookAt=null)
     {
         Canvas.ForceUpdateCanvases();
         var camera=new GameObject("Temporary UI verification camera").AddComponent<Camera>();
         camera.transform.SetPositionAndRotation(new Vector3(0,1.65f,-.65f),Quaternion.identity);
         if(showHands) camera.transform.SetPositionAndRotation(rig.player.headCamera.transform.position,rig.player.headCamera.transform.rotation);
         camera.fieldOfView=78; camera.nearClipPlane=.04f; camera.farClipPlane=20;
+        if(lookAt) camera.transform.LookAt(lookAt);
+        if(focus) { camera.transform.SetPositionAndRotation(focus.TransformPoint(new Vector3(0,.3f,0)),focus.rotation*Quaternion.Euler(90,0,0)); camera.orthographic=true; camera.orthographicSize=.12f; camera.clearFlags=CameraClearFlags.SolidColor; camera.backgroundColor=new Color(.10f,.23f,.27f); camera.farClipPlane=.38f; }
+        if(station)
+        {
+            bool tray=station==hall.drills.cottonStation;
+            Vector3 center=station.position+(tray?new Vector3(.145f,.036f,0):new Vector3(.045f,.12f,0));
+            Vector3 eye=center+(tray?new Vector3(-.04f,.28f,-.17f):new Vector3(-.12f,.095f,-.26f));
+            camera.transform.SetPositionAndRotation(eye,Quaternion.LookRotation(center-eye));
+            camera.fieldOfView=55;
+        }
         var target=new RenderTexture(1440,1000,24); var texture=new Texture2D(1440,1000,TextureFormat.RGB24,false); var previous=RenderTexture.active;
         var handRenderers=rig.player.handLeft.GetComponentsInChildren<Renderer>().Concat(rig.player.handRight.GetComponentsInChildren<Renderer>()).Where(r=>r.enabled).ToArray();
         try {
@@ -83,9 +94,11 @@ public sealed class HallRuntimeCheck : MonoBehaviour
         Queue();
     }
     void Trigger(bool pressed,bool isLeft=false)
+        => Trigger(pressed?1f:0f,isLeft);
+    void Trigger(float pressure,bool isLeft)
     {
-        if(isLeft) { left.trigger=pressed?1:0; left=left.WithButton(ControllerButton.TriggerButton,pressed); }
-        else { right.trigger=pressed?1:0; right=right.WithButton(ControllerButton.TriggerButton,pressed); }
+        if(isLeft) { left.trigger=pressure; left=left.WithButton(ControllerButton.TriggerButton,pressure>=.5f); }
+        else { right.trigger=pressure; right=right.WithButton(ControllerButton.TriggerButton,pressure>=.5f); }
         Queue();
     }
     void Pose(bool isLeft,Vector3 world,Quaternion rotation)
@@ -100,6 +113,14 @@ public sealed class HallRuntimeCheck : MonoBehaviour
         foreach(var simulator in FindObjectsOfType<XRDeviceSimulator>()) simulator.gameObject.SetActive(false);
         rig=FindObjectOfType<HallRigUI>(); hall=FindObjectOfType<LearningHallController>();
         Check(rig,"Rig UI missing");
+        // In batch mode AutoHand's WaitForEndOfFrame never seeds the first head collision pose.
+        // The procedure room does this in its own entry sequence.
+        if(Application.isBatchMode && hall)
+        {
+            rig.player.SetPosition(rig.player.transform.position,rig.player.headCamera.transform.rotation);
+            // Animated approach also waits for end-of-frame. Keep real grip and release inputs.
+            rig.player.handLeft.grabType=rig.player.handRight.grabType=GrabType.InstantGrab;
+        }
         float offset=rig.player.trackingContainer.localPosition.y;
         head=new XRSimulatedHMDState(); head.Reset(); head.isTracked=true; head.trackingState=3;
         head.centerEyePosition=head.devicePosition=new Vector3(0,1.65f-offset,0);
@@ -110,57 +131,93 @@ public sealed class HallRuntimeCheck : MonoBehaviour
     }
     IEnumerator Aim(Button target,bool isLeft=false)
     {
-        Vector3 position=rig.player.headCamera.transform.position+new Vector3(isLeft?-.2f:.2f,-.25f,.4f);
-        var controller=isLeft?rig.leftController:rig.rightController;
-        Pose(isLeft,position,Quaternion.identity); yield return new WaitForSeconds(.2f);
-        for(int i=0;i<5;i++)
-        {
-            var correction=Quaternion.FromToRotation(rig.pointer.transform.forward,target.transform.position-rig.pointer.transform.position);
-            Pose(isLeft,position,correction*controller.rotation); yield return new WaitForSeconds(.15f);
-        }
+        yield return AimAt(target.transform.position,isLeft);
         Check(rig.pointer.currTarget && (rig.pointer.currTarget==target.gameObject || rig.pointer.currTarget.transform.IsChildOf(target.transform)),"UI ray did not hit "+target.name+" (hit "+(rig.pointer.currTarget?rig.pointer.currTarget.name:"nothing")+")");
     }
-    IEnumerator CheckFingerRay(bool isLeft)
+    IEnumerator AimAt(Vector3 point,bool isLeft=false)
     {
-        yield return new WaitForEndOfFrame();
-        var finger=(isLeft?rig.player.handLeft:rig.player.handRight).fingers.Single(f=>f.fingerType==FingerEnum.index);
-        var joints=new[]{finger.knuckleJoint,finger.middleJoint,finger.distalJoint};
-        var rotations=joints.Select(j=>j.rotation).ToArray();
-        Vector3 origin,direction;
-        // Reproduce the previous pointing pose only in the fixture, then restore the live gesture.
-        try {
-            finger.poseData[(int)FingerPoseEnum.Open].SetFingerPose(finger);
-            origin=finger.tip.position; direction=(finger.tip.position-finger.distalJoint.position).normalized;
+        var eye=rig.player.headCamera.transform;
+        var rotation=hall?Quaternion.identity:eye.rotation;
+        Vector3 position=eye.position+rotation*new Vector3(isLeft?-.2f:.2f,-.25f,.4f);
+        var controller=isLeft?rig.leftController:rig.rightController;
+        Pose(isLeft,position,rotation); yield return new WaitForSeconds(.2f);
+        for(int i=0;i<5;i++)
+        {
+            var correction=Quaternion.FromToRotation(rig.pointer.transform.forward,point-rig.pointer.transform.position);
+            Pose(isLeft,position,correction*controller.rotation); yield return new WaitForSeconds(.15f);
         }
-        finally { for(int i=0;i<joints.Length;i++) joints[i].rotation=rotations[i]; }
+    }
+    IEnumerator CheckPanelRay()
+    {
+        var bg=hall.uiRoot.Find("Background");
         var line=rig.pointer.GetComponent<LineRenderer>();
-        float error=Vector3.Distance(rig.pointer.transform.position,origin);
-        Check(rig.pointer.finger==finger && error<.001f,"UI origin moved from the original palm-relative anchor");
-        Check(Vector3.Dot(rig.pointer.transform.forward,direction)>.999f,"UI direction changed with the finger gesture");
-        Check(line.enabled && Vector3.Distance(line.GetPosition(0),origin)<.001f,"Visible ray does not start at the fixed anchor");
-        Check(Vector3.Dot((line.GetPosition(line.positionCount-1)-line.GetPosition(0)).normalized,direction)>.999f,"Visible ray diverges from the fixed direction");
+        foreach(var point in new[]{new Vector3(0,315,0),new Vector3(-1040,0,0),new Vector3(1030,-480,0)})
+        {
+            yield return AimAt(bg.TransformPoint(point));
+            Check(rig.pointer.currTarget==bg.gameObject && line.enabled,"Panel title or empty space hid the ray: "+point);
+            yield return CheckGrabPointerPose(false);
+        }
+        var mode=hall.Mode;
+        Capture("panel-blank-hover",true);
+        for(int i=0;i<8;i++)
+        {
+            Pose(false,rig.rightController.position+Vector3.left*.009f,rig.rightController.rotation);
+            yield return null;
+            yield return CheckGrabPointerPose(false);
+        }
+        Trigger(true); yield return new WaitForSeconds(.2f);
+        Check(!FindObjectOfType<AutoInputModule>().GetData(0).pointerPress,"Blank panel space captured a click");
+        Trigger(false); yield return new WaitForSeconds(.2f);
+        Check(hall.homePage.activeSelf && hall.Mode==mode,"Blank panel click changed the page or mode");
+        yield return AimAt(bg.TransformPoint(new Vector3(1260,0,0)));
+        Check(!line.enabled && !rig.pointer.hitPointMarker.activeSelf,"Ray remained visible off the panel");
+    }
+    Action afterPointer;
+    void LateUpdate()
+    {
+        var check=afterPointer;
+        afterPointer=null;
+        check?.Invoke();
+    }
+    IEnumerator CheckGrabPointerPose(bool isLeft)
+    {
+        // The beam is written in LateUpdate at order 11000. Batch mode has no WaitForEndOfFrame.
+        afterPointer=()=>VerifyBeam(isLeft);
+        yield return null;
+    }
+    void VerifyBeam(bool isLeft)
+    {
+        var hand=(isLeft?rig.player.handLeft:rig.player.handRight).transform;
+        var line=rig.pointer.GetComponent<LineRenderer>();
+        // Serialized TEST GrabPointer rotation. The original Euler hint is zero.
+        var reference=new Quaternion(-.078459024f,0,0,.99691737f);
+        var localOrigin=hand.InverseTransformPoint(line.GetPosition(0));
+        float angle=Quaternion.Angle(Quaternion.Inverse(hand.rotation)*rig.pointer.transform.rotation,reference);
+        Check(Vector3.Distance(localOrigin,new Vector3(0,.04f,0))<.0001f && angle<.1f,"UI ray differs from TEST GrabPointer: "+localOrigin+" angle error "+angle);
+        var hit=FindObjectOfType<AutoInputModule>().GetData(0).pointerCurrentRaycast;
+        Check(line.enabled && Vector3.Distance(line.GetPosition(0),rig.pointer.transform.position)<.0001f,"Visible ray detached from GrabPointer");
+        Check(hit.gameObject && Vector3.Distance(line.GetPosition(line.positionCount-1),hit.worldPosition)<.0001f,"Visible ray misses the UI hit point");
         Check(Vector3.Distance(line.GetPosition(line.positionCount-1),rig.pointer.hitPointMarker.transform.position)<.001f,"Visible ray stops before the UI cursor");
-        File.AppendAllText(Work+"/fingertip-result.txt",(isLeft?"Left":"Right")+" anchor error="+error+"m, angle="+Vector3.Angle(rig.pointer.transform.forward,direction)+"deg\n");
+        File.AppendAllText(Work+"/grab-pointer-result.txt",(isLeft?"Left":"Right")+" "+hit.gameObject.name+" local origin="+localOrigin.ToString("F5")+" angle error="+angle+" deg, hit error="+Vector3.Distance(line.GetPosition(line.positionCount-1),hit.worldPosition)+"m\n");
     }
     IEnumerator Click(Button target,bool isLeft=false)
     {
-        yield return Aim(target,isLeft); yield return CheckFingerRay(isLeft); int clicks=0; UnityEngine.Events.UnityAction count=()=>clicks++; target.onClick.AddListener(count);
+        yield return Aim(target,isLeft); yield return CheckGrabPointerPose(isLeft); int clicks=0; UnityEngine.Events.UnityAction count=()=>clicks++; target.onClick.AddListener(count);
         var finger=rig.pointer.finger;
         Vector3 relaxedTip=finger.hand.transform.InverseTransformPoint(finger.tip.position);
-        Trigger(true,isLeft); yield return new WaitForSeconds(.25f); yield return CheckFingerRay(isLeft);
+        Trigger(true,isLeft); yield return new WaitForSeconds(.25f); yield return CheckGrabPointerPose(isLeft);
         float curl=Vector3.Distance(relaxedTip,finger.hand.transform.InverseTransformPoint(finger.tip.position));
         Check(curl>.005f,"UI pointer prevented the natural trigger-driven finger gesture");
-        File.AppendAllText(Work+"/fingertip-result.txt",(isLeft?"Left":"Right")+" natural finger curl="+curl+"m\n");
+        File.AppendAllText(Work+"/grab-pointer-result.txt",(isLeft?"Left":"Right")+" natural finger curl="+curl+"m\n");
         if(target.name=="ModeIndependent") Capture(isLeft?"natural-hand-left-pressed":"natural-hand-right-pressed",true);
-        var action=(InputAction)typeof(HallRigUI).GetField(isLeft?"leftTrigger":"rightTrigger",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(rig);
-        var data=FindObjectOfType<AutoInputModule>().GetData(0);
-        File.WriteAllText(Work+"/ui-press-state.txt","target="+target.name+" action="+action.IsPressed()+" controls="+string.Join(",",action.controls.Select(c=>c.path))+" press="+(data?.pointerPress?data.pointerPress.name:"none")+" ray="+(data?.pointerCurrentRaycast.gameObject?data.pointerCurrentRaycast.gameObject.name:"none")+" pointer="+rig.pointer.enabled+" paused="+HallRigUI.GameplayPaused);
+        Check(FindObjectOfType<AutoInputModule>().GetData(0).pointerPress==target.gameObject,"Missing press on "+target.name);
         Trigger(false,isLeft); yield return new WaitForSeconds(.18f);
-        File.AppendAllText(Work+"/ui-press-state.txt","\nclicks="+clicks+" mode="+hall.Mode+" session="+(TrainingSession.Current?TrainingSession.Current.Record.mode:"none"));
         target.onClick.RemoveListener(count);
-        Check(clicks==1,"A fingertip UI click did not execute exactly once");
+        Check(clicks==1,"A UI click did not execute exactly once");
     }
     IEnumerator GrabTool(HallTool tool,bool isLeft,bool moveTool=true)
+        => GrabObject(tool.GetComponent<Grabbable>(),isLeft,moveTool);
+    IEnumerator GrabObject(Grabbable tool,bool isLeft,bool moveTool=true)
     {
         var hand=isLeft?rig.player.handLeft:rig.player.handRight;
         if(moveTool)
@@ -181,24 +238,355 @@ public sealed class HallRuntimeCheck : MonoBehaviour
         hand.highlighter.ClearHighlights(); hand.highlighter.UpdateHighlight(true,true);
         Grip(isLeft,true);
         float until=Time.realtimeSinceStartup+3;
-        while((hand.holdingObj!=tool.Grab || !tool.Grab.GetHeldBy().Contains(hand)) && Time.realtimeSinceStartup<until) yield return null;
+        while((hand.holdingObj!=tool || !tool.GetHeldBy().Contains(hand)) && Time.realtimeSinceStartup<until) yield return null;
         File.WriteAllText(Work+"/grab-state.txt",stage+" hand="+hand.palmTransform.position+" tool="+tool.transform.position+" held="+(hand.holdingObj?hand.holdingObj.name:"none"));
-        Check(hand.holdingObj==tool.Grab && tool.Grab.GetHeldBy().Contains(hand),"Controller grip did not grab "+tool.name);
+        Check(hand.holdingObj==tool && tool.GetHeldBy().Contains(hand),"Controller grip did not grab "+tool.name);
+    }
+    float TipWidth(HallTool tool)
+    {
+        var mesh=new Mesh();
+        tool.jaws.BakeMesh(mesh);
+        var vertices=mesh.vertices; Destroy(mesh);
+        float edge=vertices.Min(v=>v.x)+.003f;
+        var tips=vertices.Where(v=>v.x<edge);
+        return tips.Max(v=>v.z)-tips.Min(v=>v.z);
+    }
+    IEnumerator CheckJaws(HallTool tool,bool isLeft)
+    {
+        float rest=TipWidth(tool);
+        hall.SetHandedness(isLeft); yield return new WaitForSeconds(.2f);
+        yield return GrabTool(tool,isLeft); yield return new WaitForSeconds(.35f);
+        float open=TipWidth(tool);
+        Check(open>.014f && !rig.pointer.enabled,tool.name+" did not open or blocked the wrong UI hand");
+        Capture(tool.name+"-open",false,tool.transform);
+        Trigger(.5f,isLeft); yield return new WaitForSeconds(.25f);
+        float half=TipWidth(tool);
+        Trigger(true,isLeft); yield return new WaitForSeconds(.25f);
+        float closed=TipWidth(tool);
+        Capture(tool.name+"-closed",false,tool.transform);
+        File.AppendAllText(Work+"/jaws-result.txt",tool.name+" rest/open/half/closed (mm): "+string.Join(", ",new[]{rest,open,half,closed}.Select(w=>(w*1000).ToString("F2")))+"\n");
+        Check(closed<.006f && open-half>.004f && half-closed>.004f,tool.name+" did not close progressively");
+        Trigger(false,isLeft); yield return new WaitForSeconds(.22f);
+        Check(Mathf.Abs(TipWidth(tool)-open)<.0005f,tool.name+" stayed closed after trigger release");
+        Trigger(true,isLeft); yield return new WaitForSeconds(.2f);
+        Grip(isLeft,false); yield return new WaitForSeconds(.3f);
+        Check(!tool.Grab.IsHeld() && Mathf.Abs(TipWidth(tool)-rest)<.0005f,tool.name+" did not return to its resting pose");
+        Trigger(false,isLeft); yield return new WaitForSeconds(.2f);
+        tool.GetComponent<Rigidbody>().useGravity=true; tool.ResetTool();
+    }
+    IEnumerator CheckScalpelAssembly()
+    {
+        var assembly=hall.tools[0].GetComponent<ScalpelAssembly>();
+        Check(assembly && !assembly.Assembled,"Scalpel must start disassembled");
+        Check(!assembly.socket.CanPlace(hall.tools[1].Grab),"Forceps was accepted as a blade");
+        Capture("scalpel-separated",false,assembly.handle.transform);
+        for(int cycle=0;cycle<2;cycle++)
+        {
+            bool handleLeft=cycle==0, bladeLeft=!handleLeft;
+            Pose(true,rig.player.headCamera.transform.position+new Vector3(-.3f,-.25f,.35f),Quaternion.identity);
+            Pose(false,rig.player.headCamera.transform.position+new Vector3(.3f,-.25f,.35f),Quaternion.identity);
+            yield return new WaitForSeconds(.3f);
+            yield return GrabTool(assembly.handle,handleLeft); yield return GrabObject(assembly.blade,bladeLeft);
+            // AutoHand returns the physical hand to its controller after the grab event.
+            yield return new WaitForSeconds(.5f);
+            Check(!assembly.Assembled,"Separated held parts snapped from too far away");
+            hall.ResetTools(); Check(assembly.BladeHeld && assembly.handle.Grab.IsHeld(),"Reset stole a held scalpel part");
+            float bench=HallRecords.Progress.benchOffset; hall.AdjustBench(-.025f);
+            Check(HallRecords.Progress.benchOffset==bench,"Bench moved while a scalpel part was held");
+            assembly.blade.body.useGravity=true;
+            var controller=bladeLeft?rig.leftController:rig.rightController;
+            Quaternion rotation=assembly.socket.placedOffset.rotation*Quaternion.Inverse(assembly.blade.transform.rotation);
+            Pose(bladeLeft,assembly.socket.placedOffset.position-rotation*(assembly.blade.transform.position-controller.position),rotation*controller.rotation);
+            float until=Time.realtimeSinceStartup+3;
+            while(!assembly.Assembled && Time.realtimeSinceStartup<until) yield return null;
+            yield return new WaitForSeconds(.2f);
+            if(!assembly.Assembled) Capture("scalpel-snap-failed",true);
+            Check(assembly.Assembled,"Approaching the socket did not assemble the scalpel");
+            Check((bladeLeft?left.grip:right.grip)>0 && !assembly.BladeHeld,"Snap did not automatically release the blade hand");
+            Check(!assembly.blade.isGrabbable && !assembly.blade.body && assembly.blade.transform.IsChildOf(assembly.handle.transform),"Assembled blade is not locked to the handle");
+            Grip(bladeLeft,false);
+            var handleController=handleLeft?rig.leftController:rig.rightController;
+            Pose(handleLeft,handleController.position+new Vector3(.1f,.08f,0),Quaternion.Euler(0,25,0)*handleController.rotation);
+            yield return new WaitForSeconds(.35f);
+            Check(Vector3.Distance(assembly.blade.transform.position,assembly.socket.placedOffset.position)<.001f && Quaternion.Angle(assembly.blade.transform.rotation,assembly.socket.placedOffset.rotation)<.1f,"Blade did not follow the held assembled scalpel");
+            if(cycle==0) Capture("scalpel-assembled",false,assembly.handle.transform);
+            hall.ResetTools(); Check(assembly.Assembled,"Reset dismantled the held scalpel");
+            Grip(handleLeft,false); yield return new WaitForSeconds(.2f);
+            yield return GrabTool(assembly.handle,bladeLeft); yield return new WaitForSeconds(.3f);
+            Check(assembly.Assembled && !assembly.blade.body,"Picking up the assembled scalpel detached its blade");
+            Grip(bladeLeft,false); yield return new WaitForSeconds(.2f);
+            hall.ResetTools();
+            Check(Vector3.Distance(assembly.blade.transform.position,assembly.bladeHome.position)<.001f,"Reset did not restore the blade spawn pose");
+            yield return new WaitForSeconds(.1f);
+            Check(!assembly.Assembled && assembly.blade.isGrabbable && assembly.blade.body && !assembly.blade.transform.IsChildOf(assembly.handle.transform),"Reset did not restore a separate grabbable blade");
+            // The authored spawn pose sits 2 cm above the table's physical surface.
+            Check(Vector3.Distance(assembly.blade.transform.position,assembly.bladeHome.position)<.03f && assembly.blade.body.velocity.magnitude<.15f,"Reset blade did not settle on the table");
+            assembly.handle.GetComponent<Rigidbody>().useGravity=true;
+        }
+        rig.Pause(); yield return new WaitForSeconds(.1f); Check(!assembly.socket.enabled,"Socket stayed active while paused");
+        rig.Resume(); yield return new WaitForSeconds(.2f); Check(assembly.socket.enabled,"Socket did not recover after pause");
+        assembly.blade.body.position=new Vector3(4,-1,0); assembly.blade.transform.position=assembly.blade.body.position;
+        yield return new WaitForSeconds(.15f); Check(assembly.blade.transform.position.x<3,"Dropped blade was not recovered");
+    }
+    IEnumerator MoveJaws(HallTool tool,bool isLeft,Vector3 center,Quaternion rotation,Vector3 local)
+    {
+        var controller=isLeft?rig.leftController:rig.rightController;
+        var jaws=tool.jaws.transform;
+        for(int i=0;i<4;i++)
+        {
+            var change=rotation*Quaternion.Inverse(jaws.rotation);
+            Pose(isLeft,center+change*(controller.position-jaws.TransformPoint(local)),change*controller.rotation);
+            yield return new WaitForSeconds(i==0?.55f:.22f);
+            if(Vector3.Distance(jaws.TransformPoint(local),center)<.005f && Quaternion.Angle(jaws.rotation,rotation)<4) break;
+        }
+        File.AppendAllText(Work+"/drills.txt",stage+" target="+center.ToString("F3")+" jaws="+jaws.TransformPoint(local).ToString("F3")+" held="+tool.Grab.IsHeld()+"\n");
+        Check(tool.Grab.IsHeld() && Vector3.Distance(jaws.TransformPoint(local),center)<.012f,"Jaw alignment failed: "+jaws.TransformPoint(local).ToString("F3")+" vs "+center.ToString("F3"));
+    }
+    IEnumerator StartDrill(Drill kind)
+    {
+        var d=hall.drills;
+        var p=HallRecords.Progress;
+        var record=kind==Drill.Assembly?p.assembly:kind==Drill.Transfer?p.transfer:p.cutting;
+        int count=record.attempts;
+        yield return Click(Button("Drill"+kind));
+        Check(d.Selected==kind && d.Record==record && record.attempts==count && !d.Running,"Selecting a tab changed the attempt count");
+        yield return Click(Button("StartPractice"));
+        hall.StartPractice();
+        Check(d.Running && record.attempts==count+1 && !record.lastCompleted,"Duplicate start or missing attempt");
+        hall.ResetTools();
+        Check(record.attempts==count+1 && !record.lastCompleted,"Reset counted as another attempt");
+        Capture("drill-"+kind);
+    }
+    IEnumerator CheckDrills()
+    {
+        var p=HallRecords.Progress; int basic=p.attempts, sessions=HallRecords.Records.Count;
+        var d=hall.drills;
+        int a=p.assembly.completions,t=p.transfer.completions,c=p.cutting.completions;
+        File.WriteAllText(Work+"/drills.txt","");
+        hall.ShowPractice();
+        stage="Assembly via AutoHand PlacePoint, lock and count once";
+        yield return StartDrill(Drill.Assembly);
+        yield return CheckScalpelAssembly();
+        Check(p.assembly.completions==a+1 && p.assembly.lastCompleted && !d.Running,"Repeated assembly double-counted or missing");
+        Pass(stage);
+        stage="Cotton transfer: wrong release, lift, target drop and persistence";
+        yield return StartDrill(Drill.Transfer);
+        var forceps=hall.tools[1];
+        Pose(false,new Vector3(.25f,1.31f,.32f),Quaternion.identity);
+        yield return new WaitForSeconds(.32f);
+        yield return GrabTool(forceps,false); yield return new WaitForSeconds(.55f);
+        var tip=new Vector3(-.104f,.00746f,-.00028f);
+        var angle=Quaternion.Euler(32,0,0)*Quaternion.Euler(0,90,0);
+        Trigger(true); yield return new WaitForSeconds(.2f);
+        yield return MoveJaws(forceps,false,d.cottonHome.position,angle,tip);
+        Check(!d.Carrying && !d.Lifted,"Closed forceps picked up cotton by proximity");
+        Trigger(false); yield return new WaitForSeconds(.24f);
+        Trigger(true); yield return new WaitForSeconds(.25f);
+        Check(d.Carrying && !d.Lifted,"Forceps did not catch the cotton");
+        Trigger(false); yield return new WaitForSeconds(.24f);
+        Check(d.Running && !d.Carrying && p.transfer.completions==t,"Invalid cotton drop counted");
+        Trigger(true); yield return new WaitForSeconds(.2f);
+        yield return MoveJaws(forceps,false,d.cottonHome.position+Vector3.up*.105f,angle,tip);
+        Check(d.Carrying && d.Lifted && Vector3.Distance(d.cotton.position,d.PinchPoint)<.005f,"Cotton did not follow");
+        Capture("cotton-lifted",station:d.cottonStation);
+        Trigger(false); yield return new WaitForSeconds(.2f);
+        Check(d.Running && !d.Carrying && d.cotton.position==d.cottonHome.position && p.transfer.completions==t,"Off-dish release counted");
+        yield return MoveJaws(forceps,false,d.cottonHome.position,angle,tip);
+        Trigger(true); yield return new WaitForSeconds(.22f);
+        yield return MoveJaws(forceps,false,d.cottonHome.position+Vector3.up*.085f,angle,tip);
+        yield return MoveJaws(forceps,false,d.targetDish.position+Vector3.up*.07f,angle,tip);
+        Check(d.dishRing.sharedMaterial==d.readyMaterial && p.transfer.completions==t,"No release guard or missing target highlight");
+        Trigger(false); yield return new WaitForSeconds(.35f);
+        Check(!d.Running && p.transfer.completions==t+1 && p.transfer.lastCompleted && Vector3.Distance(d.cotton.position,d.targetDish.position)<.06f,"Cotton not deposited");
+        Grip(false,false); yield return new WaitForSeconds(.22f);
+        forceps.Grab.body.useGravity=true; forceps.ResetTool(); Capture("cotton-deposited",station:d.cottonStation);
+        Pass(stage);
+        stage="Marked thread cut using left grip, misses and pre-closed blades rejected";
+        yield return StartDrill(Drill.Cutting);
+        Check(!d.cottonStation.gameObject.activeSelf,"Previous drill targets stayed active");
+        var scissors=hall.tools[2];
+        Pose(true,new Vector3(-.18f,1.3f,.33f),Quaternion.identity);
+        Pose(false,new Vector3(.63f,1.46f,.35f),Quaternion.identity);
+        yield return new WaitForSeconds(.3f);
+        yield return GrabTool(scissors,true); yield return new WaitForSeconds(.55f);
+        var bladePoint=new Vector3(-.062f,.0014f,.000046f);
+        var cutAngle=Quaternion.Euler(0,90,0);
+        yield return MoveJaws(scissors,true,d.cutMark.position+Vector3.up*.064f,cutAngle,bladePoint);
+        Trigger(true,true); yield return new WaitForSeconds(.24f);
+        yield return MoveJaws(scissors,true,d.cutMark.position,cutAngle,bladePoint);
+        Check(d.Running && !d.Cut && p.cutting.completions==c,"Closing elsewhere or moving closed blades cut the thread");
+        Trigger(false,true); yield return new WaitForSeconds(.24f);
+        Check(d.cutBand.sharedMaterial==d.readyMaterial,"Missing aligned cut feedback");
+        Capture("thread-aligned",station:d.cutStation);
+        Trigger(true,true); yield return new WaitForSeconds(.4f);
+        Check(d.Cut && !d.Running && !d.cutMark.gameObject.activeSelf && p.cutting.completions==c+1 && p.cutting.lastCompleted,"No cut");
+        Trigger(false,true); Grip(true,false); yield return new WaitForSeconds(.24f);
+        scissors.Grab.body.useGravity=true; scissors.ResetTool(); Capture("thread-cut",station:d.cutStation);
+        Capture("drill-results"); Pass(stage);
+        stage="Separate drill records, retries, abort and no surgery score";
+        var saved=JsonUtility.FromJson<HallProgress>(File.ReadAllText(Path.Combine(HallRecords.SaveDirectory,"hall.json")));
+        Check(saved.assembly.lastCompleted && saved.transfer.lastCompleted && saved.cutting.lastCompleted && saved.assembly.completions==a+1 && saved.transfer.completions==t+1 && saved.cutting.completions==c+1,"Drill results not saved");
+        int tries=p.cutting.attempts;
+        hall.ResetTools();
+        Check(!d.cutStation.gameObject.activeSelf && p.cutting.attempts==tries && p.cutting.lastCompleted,"Reset after completion lost or duplicated the cut");
+        hall.StartPractice(); yield return new WaitForSeconds(.55f);
+        Check(d.Running && !d.Cut && d.cutMark.gameObject.activeSelf,"Reopening did not restore the thread");
+        hall.StartPractice(); hall.ShowHome();
+        saved=JsonUtility.FromJson<HallProgress>(File.ReadAllText(Path.Combine(HallRecords.SaveDirectory,"hall.json")));
+        Check(!d.Running && !d.cutStation.gameObject.activeSelf && saved.cutting.attempts==tries+2 && saved.cutting.completions==c+1 && !saved.cutting.lastCompleted,"Retry or exit counted as completion");
+        Check(p.attempts==basic && HallRecords.Records.Count==sessions && p.transfer.lastCompleted && p.assembly.lastCompleted,"Records leaked into other drills or surgery");
+        int keep=p.transfer.completions; p.transfer.completions=p.transfer.attempts+1;
+        Check(!HallRecords.SaveProgress(),"Invalid drill totals accepted"); p.transfer.completions=keep;
+        Check(HallRecords.SaveProgress(),"Could not recover drill save");
+        File.AppendAllText(Work+"/drills.txt","Successes: assembly +1, transfer +1, cutting +1. Basic and formal sessions unchanged.\n");
+        Pass(stage);
+    }
+    IEnumerator CheckIntake()
+    {
+        var ui=FindObjectOfType<ProcedureIntake>();
+        Check(ui && ui.rig==rig && ui.band && ui.panel,"Missing intake references");
+        var session=TrainingSession.Current;
+        var record=session.Record;
+        var id=record.id;
+        var cam=rig.player.headCamera.transform;
+        float Distance(Transform stand)=>Vector3.ProjectOnPlane(cam.position-stand.position,Vector3.up).magnitude;
+        void Expect(ProcedureIntake.Page p) => Check(ui.Current==p,"Expected "+p+" got "+ui.Current+" "+ui.note.text);
+        void Tap(int n=0) => ui.actions[n].onClick.Invoke();
+        IEnumerator Press(int n=0,bool leftHand=false)
+        {
+            var b=ui.actions[n];
+            yield return Aim(b,leftHand);
+            Trigger(true,leftHand); yield return new WaitForSeconds(.13f);
+            var data=FindObjectOfType<AutoInputModule>().GetData(0);
+            Check(data.pointerPress==b.gameObject,"Wrong intake press, current ray "+rig.pointer.currTarget+" pressed "+data.pointerPress+" paused "+HallRigUI.GameplayPaused);
+            Trigger(false,leftHand); yield return new WaitForSeconds(.13f);
+        }
+
+        stage="S05 first view, case key, UI background and missing assessment";
+        yield return new WaitForSeconds(.45f);
+        Expect(ProcedureIntake.Page.Chart);
+        File.WriteAllText(Work+"/intake.txt","Chart cam "+cam.position+" target "+ui.chartStand.position+" panel "+ui.panel.transform.position+" band "+ui.band.position);
+        Capture("op-chart",true);
+        Check(ui.diagram.GetComponentInChildren<BackDiagram>().GetComponent<CanvasRenderer>(),"Body diagram cannot render");
+        Check(!ui.Moving && Distance(ui.chartStand)<.12f && ui.caseLabel.text.Contains("LIP-UB-01"),"Invalid entry pose or case");
+        Check(FindObjectsOfType<BoxCollider>().Count(c=>c.name=="IntakeTableSurface")==2,"Missing tabletop colliders");
+        Check(FindObjectsOfType<BoxCollider>().Count(c=>c.name=="IntakeFootprint")==6,"Missing furniture bases");
+        Check(!record.events.Any(e=>e.step=="S05" && e.kind=="完成"),"Entering auto-completed S05");
+        var blank=ui.panel.transform.Find("Background");
+        yield return AimAt(blank.TransformPoint(0,320,0));
+        Check(rig.pointer.currTarget==blank.gameObject,"Intake panel blank area did not catch ray");
+        Trigger(true); yield return new WaitForSeconds(.12f);Trigger(false); yield return new WaitForSeconds(.16f);
+        Expect(ProcedureIntake.Page.Chart);
+        ui.assessmentComplete=false; Tap(); Expect(ProcedureIntake.Page.Chart); ui.assessmentComplete=true;
+        Pass(stage);
+        stage="S05 ray selection, wrong target, pause lock and durable save";
+        yield return Press(); Expect(ProcedureIntake.Page.Plan); Capture("op-plan",true);
+        Tap(1); Expect(ProcedureIntake.Page.Chart);
+        Tap(); Tap(); Expect(ProcedureIntake.Page.Goal);
+        yield return Press(1); Expect(ProcedureIntake.Page.Goal); Capture("op-goal",true);
+        rig.Pause(); yield return null; Tap(); Expect(ProcedureIntake.Page.Goal);
+        rig.Resume(); yield return new WaitForSeconds(.25f);
+        record.elapsedSeconds=-20; int prior=record.events.Count; Tap();
+        Check(record.events.Count==prior && ui.note.text.Contains("保存失败"),"Failed step write was accepted");
+        record.elapsedSeconds=record.events.Last().seconds; Expect(ProcedureIntake.Page.Goal);
+        yield return Press(); Expect(ProcedureIntake.Page.Ready);
+        Check(record.events.Count(e=>e.step=="S05" && e.kind=="完成")==1,"Bad S05 count");
+        Pass(stage);
+        stage="S06 fade, same session, right hand open question";
+        yield return Press(); yield return new WaitForSeconds(.9f);
+        Capture("op-bedside",true);
+        File.AppendAllText(Work+"/intake.txt","\nBed cam "+cam.position+" target "+ui.bedsideStand.position+" panel "+ui.panel.transform.position+" forward "+cam.forward);
+        Expect(ProcedureIntake.Page.Ask);
+        Check(Mathf.Abs(cam.position.y-1.65f)<.04f,"Bedside camera height changed to "+cam.position.y);
+        Check(Distance(ui.bedsideStand)<.12f && Vector3.Dot(cam.forward,ui.bedsideStand.forward)>.98f && !ui.Moving && !HallRigUI.GameplayPaused,"Bed relocation failed");
+        Tap(1); Expect(ProcedureIntake.Page.Ask);
+        yield return Press(); Expect(ProcedureIntake.Page.Band);
+        Capture("op-answer",true); Pass(stage);
+
+        stage="X01 wrong wristband stops confirmation and requires full recheck";
+        ui.bandBirthDate="1999-01-01";
+        yield return Aim(ui.wristButton);
+        Capture("op-wrist",true,lookAt:ui.wristButton.transform);
+        Trigger(true); yield return new WaitForSeconds(.18f); Trigger(false);
+        yield return new WaitForSeconds(.2f);
+        Expect(ProcedureIntake.Page.Compare); Tap();
+        Check(ui.Field==1 && ui.description.text.Contains(ui.bandBirthDate),"Separate wristband date not read");
+        Tap(); Expect(ProcedureIntake.Page.Stop); Capture("op-mismatch",true);
+        Check(!record.events.Any(e=>e.step=="S06" && e.kind=="完成"),"Conflict was accepted");
+        Tap(); Expect(ProcedureIntake.Page.Ask);
+        Check(record.id==id && ui.bandBirthDate==ui.birthDate && record.events.Any(e=>e.step=="S06" && e.kind=="纠正"),"Lost correction or session");
+        Pass(stage);
+
+        stage="S06 left hand, four comparisons, nurse confirmation and S07 boundary";
+        HallRecords.Progress.leftHanded=true;yield return new WaitForSeconds(.3f);
+        yield return Press(0,true); Expect(ProcedureIntake.Page.Band); Tap();
+        for(int i=0;i<4;i++) { Expect(ProcedureIntake.Page.Compare);Check(ui.Field==i,"Skipped field");Tap(); }
+        Expect(ProcedureIntake.Page.Readback);
+        Capture("op-readback",true);
+        yield return Press(0,true);
+        Expect(ProcedureIntake.Page.Finished);
+        HallRecords.Progress.leftHanded=false;yield return new WaitForSeconds(.3f);
+        Capture("op-confirmed",true);
+        var archive=JsonUtility.FromJson<TrainingArchive>(File.ReadAllText(Path.Combine(HallRecords.SaveDirectory,"sessions.json")));
+        var saved=archive.records.Single(r=>r.id==id);
+        Check(saved.status=="进行中" && saved.events.Count(e=>e.step=="S06" && e.kind=="完成")==1 &&
+            saved.events.Any(e=>e.step=="S06" && e.kind=="异常") && saved.events.Any(e=>e.step=="S06" && e.kind=="纠正")
+            && !saved.events.Any(e=>e.step=="S07" || e.step=="S59"),"Incorrect intake checkpoint on disk");
+        File.AppendAllText(Work+"/intake.txt","\n"+string.Join("\n",saved.events.Select(e=>e.step+" "+e.kind+" "+e.message)));
+        Pass(stage);
     }
     IEnumerator Start()
     {
+        Check(HallRecords.SaveDirectory==Work+Path.DirectorySeparatorChar+"TestRecords","Tests must have a dedicated save directory");
         HallRecords.Load(); oldProgress=JsonUtility.FromJson<HallProgress>(JsonUtility.ToJson(HallRecords.Progress)); oldRecords=new List<TrainingRecord>(HallRecords.Records);
-        InputSystem.RegisterLayout<XRSimulatedHMD>(); InputSystem.RegisterLayout<XRSimulatedController>();
+        if(Application.isBatchMode)
+        {
+            var settings=Instantiate(InputSystem.settings);
+            settings.editorInputBehaviorInPlayMode=InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView;
+            settings.backgroundBehavior=InputSettings.BackgroundBehavior.IgnoreFocus;
+            InputSystem.settings=settings;
+        }
+        // Deactivate the scene simulator before registering layouts so it removes its own devices.
+        foreach(var simulator in FindObjectsOfType<XRDeviceSimulator>()) simulator.gameObject.SetActive(false);
+        if(InputSystem.LoadLayout(nameof(XRSimulatedHMD))==null) InputSystem.RegisterLayout<XRSimulatedHMD>();
+        if(InputSystem.LoadLayout(nameof(XRSimulatedController))==null) InputSystem.RegisterLayout<XRSimulatedController>();
         headDevice=InputSystem.AddDevice<XRSimulatedHMD>(); leftDevice=InputSystem.AddDevice<XRSimulatedController>(); rightDevice=InputSystem.AddDevice<XRSimulatedController>();
         InputSystem.SetDeviceUsage(leftDevice,UnityEngine.InputSystem.CommonUsages.LeftHand); InputSystem.SetDeviceUsage(rightDevice,UnityEngine.InputSystem.CommonUsages.RightHand);
         HallRecords.Progress.leftHanded=false;
-        File.WriteAllText(Work+"/fingertip-result.txt","");
+        int freeAssembly=HallRecords.Progress.assembly.attempts,freeTransfer=HallRecords.Progress.transfer.attempts,freeCut=HallRecords.Progress.cutting.attempts;
+        File.WriteAllText(Work+"/grab-pointer-result.txt","");
         yield return FindRig();
+        if(File.ReadAllText(Marker).Trim()=="procedure")
+        {
+            stage="S04 start guided session from hall";
+            hall.ShowHome();
+            yield return Click(Button("StartSurgery"));
+            Check(TrainingSession.Current,"Hall did not start");
+            float deadline=Time.realtimeSinceStartup+12f;
+            while(SceneManager.GetActiveScene().name!="小手术操作室" && Time.realtimeSinceStartup<deadline) yield return null;
+            Check(SceneManager.GetActiveScene().name=="小手术操作室","Procedure scene load timeout");
+            yield return FindRig();
+            Check(TrainingSession.Current && TrainingSession.Current.Record.mode=="引导学习","Start button did not transfer session");
+            Pass(stage);
+            yield return CheckIntake();
+            stage="S06 return to hall with unfinished status";
+            FindObjectOfType<ProcedureIntake>().actions[0].onClick.Invoke();
+            deadline=Time.realtimeSinceStartup+12f;
+            while(SceneManager.GetActiveScene().name!="学习大厅" && Time.realtimeSinceStartup<deadline) yield return null;
+            Check(SceneManager.GetActiveScene().name=="学习大厅","Return to hall timed out");
+            yield return FindRig();
+            Check(!TrainingSession.Current && hall.detailPage.activeSelf && HallRecords.Records.Last().status=="未完成（返回大厅）" && hall.detailText.text.Contains("护士已确认"),"Review lost the incomplete record");
+            Capture("op-review",true); Pass(stage);
+            FinishTests();
+            yield break;
+        }
         Capture("home"); hall.ShowCase(); Capture("case"); hall.ShowCalibration(); Capture("calibration"); hall.ShowHome();
+        stage="full panel hover, blank click and off-panel hide";
+        yield return CheckPanelRay(); Pass(stage);
         stage="UI mode selection";
         yield return Click(Button("ModeIndependent")); Check(hall.Mode=="自主练习","UI click did not select mode");
         yield return Click(Button("ModeGuided")); Check(hall.Mode=="引导学习","Mode mutual exclusion failed"); Pass(stage);
-        Capture("fingertip-right",true);
+        Capture("grab-pointer-right",true);
         stage="UI cancellation";
         yield return Aim(Button("OpenCase")); Trigger(true); yield return new WaitForSeconds(.1f); rig.Pause();
         Trigger(false); yield return new WaitForSeconds(.15f); Check(hall.homePage.activeSelf,"Canceling a UI press triggered its click");
@@ -216,8 +604,8 @@ public sealed class HallRuntimeCheck : MonoBehaviour
         right=right.WithButton(ControllerButton.Primary2DAxisClick,true); Queue(); yield return new WaitForSeconds(.15f);
         Check(rig.teleporter.line.enabled,"Teleport could not restart after pause");
         rig.teleporter.CancelTeleport(); right=right.WithButton(ControllerButton.Primary2DAxisClick,false); Queue(); yield return new WaitForSeconds(.15f); Pass(stage);
-        stage="left fingertip UI preference"; hall.SetHandedness(true); yield return new WaitForSeconds(.1f);
-        yield return Click(Button("ModeIndependent"),true); Check(hall.Mode=="自主练习","Left fingertip click failed"); Capture("fingertip-left",true);
+        stage="left hand TEST GrabPointer pose and click"; hall.SetHandedness(true); yield return new WaitForSeconds(.1f);
+        yield return Click(Button("ModeIndependent"),true); Check(hall.Mode=="自主练习","Left hand click failed"); Capture("grab-pointer-left",true);
         hall.SetHandedness(false); yield return new WaitForSeconds(.1f); yield return Click(Button("ModeGuided")); Pass(stage);
         stage="tool near grabs and follow";
         foreach(var tool in hall.tools)
@@ -228,6 +616,17 @@ public sealed class HallRuntimeCheck : MonoBehaviour
             Grip(false,false); yield return new WaitForSeconds(.15f); Check(!tool.Grab.IsHeld(),"Release failed"); tool.GetComponent<Rigidbody>().useGravity=true; tool.ResetTool();
         }
         Pass(stage);
+        stage="AutoHand analog forceps and scissors, trigger and grip release";
+        File.WriteAllText(Work+"/jaws-result.txt","");
+        yield return CheckJaws(hall.tools[1],true); yield return CheckJaws(hall.tools[2],false); Pass(stage);
+        stage="Free operations leave drill counts unchanged";
+        Check(freeAssembly==HallRecords.Progress.assembly.attempts && freeTransfer==HallRecords.Progress.transfer.attempts && freeCut==HallRecords.Progress.cutting.attempts,"Free play changed counts");
+        Check(!hall.drills.Running && !hall.drills.cottonStation.gameObject.activeSelf && !hall.drills.cutStation.gameObject.activeSelf,"Drills started without explicit input");
+        Pass(stage);
+        yield return CheckDrills();
+        Pose(false,new Vector3(.29f,1.26f,.36f),Quaternion.identity);
+        Pose(true,new Vector3(-.29f,1.26f,.36f),Quaternion.identity);
+        yield return new WaitForSeconds(.4f);
         stage="held tool pause and release recovery";
         var pauseTool=hall.tools[0]; yield return GrabTool(pauseTool,false);
         rig.Pause(); yield return new WaitForSeconds(.1f); Grip(false,false); yield return new WaitForSeconds(.1f);
@@ -250,6 +649,11 @@ public sealed class HallRuntimeCheck : MonoBehaviour
         File.WriteAllText(Work+"/rotation-state.txt","rotation="+training.transform.eulerAngles+" target="+hall.rotationTarget.eulerAngles+" delta="+Quaternion.Angle(training.transform.rotation,hall.rotationTarget.rotation));
         Check(training.RotatedThisAttempt,"Rotation target was not recognized");
         yield return GrabTool(training,true,false); Check(training.HandedThisAttempt,"Single-handed tool did not swap hands");
+        Trigger(true); yield return new WaitForSeconds(.2f);
+        Check(TipWidth(training)>.014f,"Previous hand still drives the jaws after handover");
+        Trigger(false); Trigger(true,true); yield return new WaitForSeconds(.2f);
+        Check(TipWidth(training)<.006f,"New hand cannot operate the jaws after handover");
+        Trigger(false,true); yield return new WaitForSeconds(.15f);
         Grip(false,false); Grip(true,false); yield return new WaitForSeconds(.2f);
         var body=training.GetComponent<Rigidbody>(); body.useGravity=true; body.position=training.home.position; body.rotation=training.home.rotation; body.velocity=body.angularVelocity=Vector3.zero; Physics.SyncTransforms();
         yield return new WaitForSeconds(1.2f);
@@ -267,6 +671,7 @@ public sealed class HallRuntimeCheck : MonoBehaviour
         hall.StartSurgery(); hall.StartSurgery(); Check(HallRecords.Records.Count==records+1,"Double start created duplicate sessions");
         while(SceneManager.GetActiveScene().name!="小手术操作室") yield return null;
         yield return FindRig(); Check(TrainingSession.Current && TrainingSession.Current.Record.mode=="自主练习" && TrainingSession.Current.Record.caseId=="CASE01","Mode/case did not transfer"); Pass(stage);
+        yield return CheckIntake();
         stage="failed save retains active session";
         int savedAttempts=HallRecords.Progress.attempts; HallRecords.Progress.attempts=-1;
         rig.Pause(); TrainingSession.Current.ReturnToHall(); yield return new WaitForSeconds(.6f);
@@ -286,6 +691,10 @@ public sealed class HallRuntimeCheck : MonoBehaviour
         yield return SceneManager.LoadSceneAsync("复诊室"); yield return FindRig(); complete.ReturnToHall();
         while(SceneManager.GetActiveScene().name!="学习大厅") yield return null;
         yield return FindRig(); yield return new WaitForSeconds(.2f); Check(HallRecords.Records.Last().status=="已完成","Completed status was lost"); Pass(stage);
+        FinishTests();
+    }
+    void FinishTests()
+    {
         Restore(); hall.ResetTools(); hall.ShowHome();
         var errorsToKeep=errors.Where(e=>!e.Contains("XRManagerSettings.StopSubsystems called without an initialized manager")).ToArray();
         Check(errorsToKeep.Length==0,"Runtime logged errors: "+string.Join(" | ",errorsToKeep));
