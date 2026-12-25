@@ -135,7 +135,13 @@ public sealed class HallRuntimeCheck : MonoBehaviour
     IEnumerator Aim(Button target,bool isLeft=false)
     {
         yield return AimAt(target.transform.position,isLeft);
-        Check(rig.pointer.currTarget && (rig.pointer.currTarget==target.gameObject || rig.pointer.currTarget.transform.IsChildOf(target.transform)),"UI ray did not hit "+target.name+" (hit "+(rig.pointer.currTarget?rig.pointer.currTarget.name:"nothing")+")");
+        if(!rig.pointer.currTarget || (rig.pointer.currTarget!=target.gameObject && !rig.pointer.currTarget.transform.IsChildOf(target.transform)))
+        {
+            var hits=Physics.RaycastAll(rig.pointer.transform.position,rig.pointer.transform.forward,4f);
+            string blockers=string.Join(", ",hits.Select(h=>h.collider.name+"@L"+h.collider.gameObject.layer+"("+h.distance.ToString("F2")+"m)"));
+            float ang=Vector3.Angle(rig.pointer.transform.forward,target.transform.position-rig.pointer.transform.position);
+            Check(false,"UI ray did not hit "+target.name+" (hit "+(rig.pointer.currTarget?rig.pointer.currTarget.name:"nothing")+") ptrEnabled="+rig.pointer.enabled+" held="+(rig.player.handRight.holdingObj?rig.player.handRight.holdingObj.name:"none")+" grabbing="+rig.player.handRight.IsGrabbing()+" ang="+ang.ToString("F1")+" pos="+rig.pointer.transform.position+" blockers=["+blockers+"]");
+        }
     }
     IEnumerator AimAt(Vector3 point,bool isLeft=false)
     {
@@ -805,13 +811,16 @@ public sealed class HallRuntimeCheck : MonoBehaviour
         // Still holding the pen: completion must be blocked until released.
         Tap("确认部位标记完成"); Expect(PreopCheck.SiteMarkPage.Draw);
         Check(!pre.SiteMarkCompleted && ui.note.text.Contains("放回"),"Completion allowed while still holding marker pen");
-        Grip(false,false); yield return new WaitForSeconds(.22f);
+        // Lift the held pen off the patient's back over the marker stand before opening fingers to release.
+        var eye=rig.player.headCamera.transform;
+        Pose(false,pen.home.position+new Vector3(0f,.14f,.06f),eye.rotation);
+        yield return new WaitForSeconds(.3f);
+        Grip(false,false); yield return new WaitForSeconds(.25f);
         Check(!pen.IsHeld,"Marker pen did not release");
         pen.ReturnToStand();
         // Return right hand to comfortable bedside UI aiming region.
-        var eye=rig.player.headCamera.transform;
         Pose(false,eye.position+eye.rotation*new Vector3(.2f,-.25f,.4f),eye.rotation);
-        yield return new WaitForSeconds(.2f);
+        yield return new WaitForSeconds(.25f);
 
         // Simulate S10 posture tilt + S11 bed height elevation on PatientReferenceRoot and verify zero mark/wristband drift.
         Vector3 midLocal=pre.inkTrail.GetPosition(pre.inkTrail.positionCount/2);
@@ -833,13 +842,139 @@ public sealed class HallRuntimeCheck : MonoBehaviour
         record.elapsedSeconds=elapsed;
         yield return PressButton(Action(ui,"确认部位标记完成"));
         Expect(PreopCheck.SiteMarkPage.Finished);
-        Check(pre.SiteMarkCompleted && pre.inkTrail.positionCount>=5 && ActionLabels(ui).SequenceEqual(new[]{"返回大厅复盘"}),"S09 finished state invalid");
+        Check(pre.SiteMarkCompleted && pre.inkTrail.positionCount>=5 && ActionLabels(ui).SequenceEqual(new[]{"继续 S10 摆位与遮盖","返回大厅复盘"}),"S09 finished state invalid");
         Capture("op-s09-done",true);
         var archive=JsonUtility.FromJson<TrainingArchive>(File.ReadAllText(Path.Combine(HallRecords.SaveDirectory,"sessions.json")));
         var saved=archive.records.Single(r=>r.id==id);
         Check(saved.status=="进行中" && saved.events.Count(e=>e.step=="S09" && e.kind=="完成")==1
             && saved.events.Count(e=>e.step=="S09" && e.kind=="流程")==1 && !saved.events.Any(e=>e.step=="S10" || e.step=="S59"),"Incorrect S09 checkpoint on disk");
         File.AppendAllText(Work+"/intake.txt","\n--- S09\n"+string.Join("\n",saved.events.Where(e=>e.step=="S09").Select(e=>e.step+" "+e.kind+" "+e.message)));
+        Pass(stage);
+    }
+    IEnumerator PlaceSupplyItem(Grabbable item,PlacePoint socket)
+    {
+        var camEye=rig.player.headCamera.transform;
+        var hand=rig.player.handRight;
+        Pose(false,camEye.position+camEye.rotation*new Vector3(.22f,-.30f,.38f),camEye.rotation);
+        yield return new WaitForSeconds(.28f);
+        // Orient the cushion's thin Z axis along palm.forward with a clean 3 cm air gap so it never overlaps hand colliders.
+        var rb=item.GetComponent<Rigidbody>();
+        rb.useGravity=false;
+        Quaternion cushionRot=Quaternion.LookRotation(hand.palmTransform.forward,hand.palmTransform.up);
+        float halfZ=item.transform.lossyScale.z*.5f;
+        Vector3 spawnPos=hand.palmTransform.position+hand.palmTransform.forward*(halfZ+.032f);
+        item.transform.SetPositionAndRotation(spawnPos,cushionRot);
+        rb.position=spawnPos; rb.rotation=cushionRot; rb.velocity=rb.angularVelocity=Vector3.zero;
+        Physics.SyncTransforms(); yield return new WaitForFixedUpdate();
+        hand.highlighter.ClearHighlights(); hand.highlighter.UpdateHighlight(true,true);
+        Grip(false,true);
+        float until=Time.realtimeSinceStartup+2.5f;
+        while((hand.holdingObj!=item || !item.GetHeldBy().Contains(hand)) && Time.realtimeSinceStartup<until) yield return null;
+        File.WriteAllText(Work+"/grab-state.txt",stage+" hand="+hand.palmTransform.position+" tool="+item.transform.position+" held="+(hand.holdingObj?hand.holdingObj.name:"none"));
+        Check(hand.holdingObj==item && item.GetHeldBy().Contains(hand),"Controller grip did not grab "+item.name);
+
+        var controller=rig.rightController;
+        for(int i=0;i<5 && socket.placedObject!=item;i++)
+        {
+            Vector3 offset=controller.position-item.transform.position;
+            Pose(false,socket.transform.position+offset,controller.rotation);
+            yield return new WaitForSeconds(.22f);
+        }
+        Grip(false,false);
+        yield return new WaitForSeconds(.15f);
+        Check(socket.placedObject==item && !item.IsHeld(),"PlacePoint did not snap and release "+item.name);
+        Pose(false,camEye.position+camEye.rotation*new Vector3(.2f,-.25f,.4f),camEye.rotation);
+        yield return new WaitForSeconds(.22f);
+    }
+    IEnumerator CheckPositioning()
+    {
+        var ui=FindObjectOfType<ProcedureIntake>();
+        var pre=ui.preop;
+        var record=TrainingSession.Current.Record;
+        var id=record.id;
+        var cam=rig.player.headCamera.transform;
+        void Tap(string label)=>Action(ui,label).onClick.Invoke();
+        int Count(string step,string kind)=>record.events.Count(e=>e.step==step && e.kind==kind);
+        void Expect(PreopCheck.PositioningPage p)=>Check(ui.Current==ProcedureIntake.Page.Handoff && pre.CurrentStage==PreopCheck.Stage.S10 && pre.CurrentPositioning==p,"Expected S10 "+p+" got "+ui.Current+"/"+pre.CurrentStage+"/"+pre.CurrentPositioning+" "+ui.note.text);
+
+        stage="S10 explicit continue, stowed initial state and nurse posture switch without HMD jump";
+        yield return new WaitForSeconds(.4f);
+        Check(pre.CurrentStage==PreopCheck.Stage.S09 && pre.CurrentSiteMark==PreopCheck.SiteMarkPage.Finished && !record.events.Any(e=>e.step=="S10"),"S10 auto-started");
+        float elapsed=record.elapsedSeconds; record.elapsedSeconds=-20; int prior=record.events.Count;
+        Tap("继续 S10");
+        Check(pre.CurrentStage==PreopCheck.Stage.S09 && record.events.Count==prior && ui.note.text.Contains("保存失败"),"Failed save entered S10");
+        record.elapsedSeconds=elapsed;
+        yield return PressButton(Action(ui,"继续 S10"));
+        Expect(PreopCheck.PositioningPage.Setup);
+        Check(Count("S10","流程")==1 && Count("S10","完成")==0 && ui.stageLabel.text.StartsWith("S10"),"Bad S10 entry record");
+        Check(pre.lowerBodyCoverExpanded && !pre.lowerBodyCoverExpanded.activeSelf && !pre.headSupportSocket.enabled,"S10 props not stowed initially");
+        Tap("直接询问舒适度"); Expect(PreopCheck.PositioningPage.Setup);
+        Check(Count("S10","提示")==1 && !pre.postureAdjusted,"Comfort inquiry allowed before posture switch");
+
+        Vector3 camBefore=cam.position; Quaternion camRotBefore=cam.rotation;
+        Vector3 patientBefore=pre.patientReferenceRoot.position;
+        Vector3 sRootMid=pre.inkTrail.GetPosition(pre.inkTrail.positionCount/2);
+        float markToLesionBefore=Vector3.Distance(pre.operationSiteRoot.TransformPoint(sRootMid),pre.lesionDome.position);
+        float bandToLesionBefore=Vector3.Distance(ui.band.position,pre.lesionDome.position);
+
+        yield return PressButton(Action(ui,"请护士配合调整俯卧位"));
+        yield return new WaitForSeconds(.55f);
+        Check(pre.postureAdjusted && !pre.postureTransitioning && Vector3.Distance(pre.patientReferenceRoot.position,patientBefore)>.015f,"Nurse posture switch did not move patient");
+        Check(Vector3.Distance(cam.position,camBefore)<.0001f && Quaternion.Angle(cam.rotation,camRotBefore)<.05f,"Posture switch forcibly moved HMD camera");
+        float markToLesionAfter=Vector3.Distance(pre.operationSiteRoot.TransformPoint(pre.inkTrail.GetPosition(pre.inkTrail.positionCount/2)),pre.lesionDome.position);
+        float bandToLesionAfter=Vector3.Distance(ui.band.position,pre.lesionDome.position);
+        Check(Mathf.Abs(markToLesionAfter-markToLesionBefore)<.0001f && Mathf.Abs(bandToLesionAfter-bandToLesionBefore)<.0001f,"Mark or wristband drifted during nurse posture switch");
+        Capture("op-s10-posture",true);
+        Pass(stage);
+
+        stage="S10 PlacePoint supports, missing-one-support prompt and non-sterile privacy cover";
+        rig.Pause(); yield return new WaitForSeconds(.1f);
+        Check(!pre.headSupportSocket.enabled && !pre.limbSupportSocket.enabled && !pre.privacyCoverSocket.enabled,"S10 sockets stayed active while paused");
+        rig.Resume(); yield return new WaitForSeconds(.25f);
+        Check(pre.headSupportSocket.enabled,"S10 sockets did not recover after pause");
+
+        // Place ONLY head support, intentionally omitting limb support to verify explicit missing-support prompt.
+        yield return PlaceSupplyItem(pre.headSupport,pre.headSupportSocket);
+        Check(pre.headSupportPlaced && !pre.limbSupportPlaced && pre.headSupport.transform.IsChildOf(pre.patientReferenceRoot),"Head support placement invalid");
+        Tap("询问患者舒适度"); Expect(PreopCheck.PositioningPage.Setup);
+        Check(ui.note.text.Contains("支撑遗漏") && ui.note.text.Contains("前臂支撑垫") && !ui.note.text.Contains("头部支撑垫"),"Missing single support was not clearly identified: "+ui.note.text);
+        Capture("op-s10-missing-support",true);
+
+        // Place second support, then verify privacy cover prompt explicitly distinguishes from S21 sterile drape.
+        yield return PlaceSupplyItem(pre.limbSupport,pre.limbSupportSocket);
+        Check(pre.limbSupportPlaced && pre.limbSupport.transform.IsChildOf(pre.patientReferenceRoot),"Limb support placement invalid");
+        Tap("询问患者舒适度"); Expect(PreopCheck.PositioningPage.Setup);
+        Check(ui.note.text.Contains("隐私未遮盖") && ui.note.text.Contains("S21"),"Missing privacy cover or S21 distinction not shown: "+ui.note.text);
+
+        // Place folded privacy cover -> unfolds LowerBodyCover_StaticPlaceholder while keeping upper-back mark exposed.
+        yield return PlaceSupplyItem(pre.foldedPrivacyCover,pre.privacyCoverSocket);
+        Check(pre.privacyCoverPlaced && pre.lowerBodyCoverExpanded.activeSelf && pre.lowerBodyCoverExpanded.transform.IsChildOf(pre.patientReferenceRoot)
+            && pre.inkTrail.gameObject.activeInHierarchy && pre.inkTrail.positionCount>=5,"Privacy cover expansion or upper-back mark exposure failed");
+        Capture("op-s10-placed",true);
+        Pass(stage);
+
+        stage="S10 patient discomfort relief, failed save guard and completion";
+        pre.patientDiscomfort=true;
+        Tap("询问患者舒适度"); Expect(PreopCheck.PositioningPage.Comfort);
+        Capture("op-s10-discomfort",true);
+        Tap("忽略不适，直接继续"); Expect(PreopCheck.PositioningPage.Comfort);
+        Check(Count("S10","错误")==1 && !pre.PositioningCompleted,"Ignored patient discomfort passed S10");
+        Tap("请护士配合微调减压"); Expect(PreopCheck.PositioningPage.Comfort);
+        Check(!pre.patientDiscomfort && Count("S10","纠正")==1,"Discomfort relief not recorded");
+
+        elapsed=record.elapsedSeconds; record.elapsedSeconds=-20; prior=record.events.Count;
+        Tap("确认舒适并完成摆位"); Expect(PreopCheck.PositioningPage.Comfort);
+        Check(record.events.Count==prior && !pre.PositioningCompleted && ui.note.text.Contains("保存失败"),"Failed S10 save advanced completion");
+        record.elapsedSeconds=elapsed;
+        yield return PressButton(Action(ui,"确认舒适并完成摆位"));
+        Expect(PreopCheck.PositioningPage.Finished);
+        Check(pre.PositioningCompleted && pre.comfortConfirmed && ActionLabels(ui).SequenceEqual(new[]{"返回大厅复盘"}),"S10 finished state invalid");
+        Capture("op-s10-done",true);
+        var archive=JsonUtility.FromJson<TrainingArchive>(File.ReadAllText(Path.Combine(HallRecords.SaveDirectory,"sessions.json")));
+        var saved=archive.records.Single(r=>r.id==id);
+        Check(saved.status=="进行中" && saved.events.Count(e=>e.step=="S10" && e.kind=="完成")==1
+            && saved.events.Count(e=>e.step=="S10" && e.kind=="流程")==1 && !saved.events.Any(e=>e.step=="S11" || e.step=="S59"),"Incorrect S10 checkpoint on disk");
+        File.AppendAllText(Work+"/intake.txt","\n--- S10\n"+string.Join("\n",saved.events.Where(e=>e.step=="S10").Select(e=>e.step+" "+e.kind+" "+e.message)));
         Pass(stage);
     }
     IEnumerator CheckConsentRefusal()
@@ -926,13 +1061,14 @@ public sealed class HallRuntimeCheck : MonoBehaviour
             yield return CheckHistory();
             yield return CheckConsent();
             yield return CheckSiteMarking();
-            stage="S09 return to hall with unfinished status";
+            yield return CheckPositioning();
+            stage="S10 return to hall with unfinished status";
             Action(FindObjectOfType<ProcedureIntake>(),"返回大厅复盘").onClick.Invoke();
             deadline=Time.realtimeSinceStartup+12f;
             while(SceneManager.GetActiveScene().name!="学习大厅" && Time.realtimeSinceStartup<deadline) yield return null;
             Check(SceneManager.GetActiveScene().name=="学习大厅","Return to hall timed out");
             yield return FindRig();
-            Check(!TrainingSession.Current && hall.detailPage.activeSelf && HallRecords.Records.Last().status=="未完成（返回大厅）" && hall.detailText.text.Contains("已核对病灶范围并完成上背部体表部位与切口标记"),"Review lost the S09 record");
+            Check(!TrainingSession.Current && hall.detailPage.activeSelf && HallRecords.Records.Last().status=="未完成（返回大厅）" && hall.detailText.text.Contains("已确认俯卧术位暴露合理、双支撑与下身隐私遮盖到位且患者舒适"),"Review lost the S10 record");
             Capture("op-review",true); Pass(stage);
             yield return CheckConsentRefusal();
             FinishTests();

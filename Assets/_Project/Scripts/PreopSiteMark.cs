@@ -613,7 +613,8 @@ namespace ShuQi.VR
                     break;
 
                 case SiteMarkPage.Finished:
-                    intake.rig.ReturnToHall();
+                    if(option==1) { intake.rig.ReturnToHall(); return; }
+                    BeginPositioning();
                     break;
             }
         }
@@ -659,8 +660,8 @@ namespace ShuQi.VR
                     SetSiteVisuals(false,false);
                     SyncBoard("S09 检查病灶与部位标记","部位 已核对  ·  触诊 已完成  ·  体表标记 已绑定","下一步 S10 摆位与保护隐私");
                     intake.Content("病灶检查与体表标记完成",
-                        "已核实          上背部单发浅表肿物位置与触诊边界\n已绑定          体表切口标记线（5/5，随患者体位与床高同步贴合）\n下一步          S10  摆放体位与保护隐私（待接入）",
-                        "当前病例仍未完成。返回大厅可查看本轮 S05–S09 记录。","返回大厅复盘");
+                        "已核实          上背部单发浅表肿物位置与触诊边界\n已绑定          体表切口标记线（5/5，随患者体位与床高同步贴合）\n下一步          S10  摆放体位与保护隐私",
+                        "可继续摆放体位与保护隐私，或返回大厅查看本轮记录（病例仍未完成）。","继续 S10 摆位与遮盖","返回大厅复盘");
                     break;
             }
         }

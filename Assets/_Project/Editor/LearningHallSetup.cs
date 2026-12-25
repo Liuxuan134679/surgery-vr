@@ -607,6 +607,15 @@ namespace ShuQi.Editor
                                     && Vector3.Distance(p.incisionAnchor.localPosition,p.closureAnchor.localPosition)>.005f,"Operation state anchors not calibrated under OperationSiteRoot");
                                 Require(p.markerPen && p.markerPen.penTip && p.markerPen.GetComponent<Rigidbody>() && p.markerPen.GetComponent<Grabbable>(),"TeachingMarkerPen setup incomplete");
                                 Require(p.inkTrail && !p.inkTrail.useWorldSpace && p.inkTrail.transform.IsChildOf(p.operationSiteRoot),"Surface ink trail is not bound to OperationSiteRoot local space");
+                                if(p.headSupportSocket)
+                                {
+                                    Require(p.limbSupportSocket && p.privacyCoverSocket
+                                        && p.headSupportSocket.transform.IsChildOf(p.patientReferenceRoot)
+                                        && p.limbSupportSocket.transform.IsChildOf(p.patientReferenceRoot)
+                                        && p.privacyCoverSocket.transform.IsChildOf(p.patientReferenceRoot),"S10 PlacePoint sockets not parented to PatientReferenceRoot");
+                                    Require(p.headSupport && p.limbSupport && p.foldedPrivacyCover
+                                        && p.lowerBodyCoverExpanded && p.lowerBodyCoverExpanded.transform.IsChildOf(p.patientReferenceRoot),"S10 supports or privacy cover incomplete");
+                                }
                             }
                         }
                     }
