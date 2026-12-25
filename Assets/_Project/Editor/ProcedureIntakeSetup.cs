@@ -35,6 +35,7 @@ namespace ShuQi.Editor
                 var go=new GameObject("ProcedureIntake");
                 go.transform.SetParent(root,false);
                 var intake=go.AddComponent<ProcedureIntake>();
+                intake.preop=go.AddComponent<PreopCheck>();
                 intake.rig=Find("QuestRig").GetComponentInChildren<HallRigUI>();
                 // Do not let AutoHand step up onto the low blockers under furniture.
                 intake.rig.player.groundLayerMask=LayerMask.GetMask("TeleportFloor");
@@ -81,6 +82,63 @@ namespace ShuQi.Editor
             finally
             {
                 if(prev.isLoaded) SceneManager.SetActiveScene(prev);
+                if(opened) EditorSceneManager.CloseScene(scene,true);
+            }
+        }
+
+        [MenuItem("ShuQi/Procedure Room/Configure S07 Preop Check")]
+        public static void InstallPreop()
+        {
+            if(EditorApplication.isPlayingOrWillChangePlaymode) throw new InvalidOperationException("Exit Play Mode before configuring S07");
+            Scene scene=SceneManager.GetSceneByPath(ScenePath);
+            bool opened=!scene.isLoaded;
+            if(opened) scene=EditorSceneManager.OpenScene(ScenePath,OpenSceneMode.Additive);
+            if(scene.isDirty) throw new InvalidOperationException("Save your procedure scene edits before configuring S07");
+            try
+            {
+                var root=scene.GetRootGameObjects().SelectMany(o=>o.GetComponentsInChildren<Transform>(true)).Single(t=>t.name=="ProcedureRoomRoot");
+                var intake=root.GetComponentInChildren<ProcedureIntake>(true);
+                if(!intake) throw new InvalidOperationException("ProcedureIntake missing; run Install first");
+                var checks=intake.GetComponents<PreopCheck>();
+                if(checks.Length>1) throw new InvalidOperationException("Duplicate PreopCheck on ProcedureIntake");
+                var preop=checks.Length==1?checks[0]:intake.gameObject.AddComponent<PreopCheck>();
+                bool changed=false;
+                if(preop.cards==null || preop.cards.Length<3 || preop.cards.Any(c=>string.IsNullOrWhiteSpace(c.shortLabel)))
+                {
+                    preop.cards=PreopCheck.DefaultCards();
+                    changed=true;
+                }
+                int neededActions=Mathf.Max(4,preop.cards.Length+1);
+                if(intake.actions!=null && intake.actions.Length>0 && intake.actions.Length<neededActions)
+                {
+                    int old=intake.actions.Length;
+                    var template=intake.actions[old-1];
+                    Array.Resize(ref intake.actions,neededActions);
+                    for(int i=old;i<neededActions;i++)
+                    {
+                        var clone=UnityEngine.Object.Instantiate(template.gameObject,template.transform.parent);
+                        clone.name="Action"+i;
+                        clone.SetActive(false);
+                        intake.actions[i]=clone.GetComponent<Button>();
+                    }
+                    changed=true;
+                }
+                if(intake.preop!=preop)
+                {
+                    intake.preop=preop;
+                    changed=true;
+                }
+                if(changed)
+                {
+                    EditorUtility.SetDirty(intake);
+                    EditorUtility.SetDirty(preop);
+                    EditorSceneManager.MarkSceneDirty(scene);
+                    if(!EditorSceneManager.SaveScene(scene)) throw new Exception("Could not save S07 PreopCheck");
+                }
+                Debug.Log("S07 PREOP READY / cards="+(preop.cards!=null?preop.cards.Length:0)+" / actions="+(intake.actions!=null?intake.actions.Length:0));
+            }
+            finally
+            {
                 if(opened) EditorSceneManager.CloseScene(scene,true);
             }
         }
@@ -186,8 +244,8 @@ namespace ShuQi.Editor
             c.description=Label(root,"Details","模拟患者    林安        出生日期    1988-06-12\n部位    上背部       单发  /  浅表\n术前评估    已完成，符合本例训练范围",167,22,811,169,34,White);
             Plate(root,"Divider",0,-96,1144,2,Tile);
             c.note=Label(root,"Hint","先核对患者资料与病灶位置，再查看预定方案。",0,-150,1144,94,32,Aqua);
-            c.actions=new Button[3];
-            for(int i=0;i<3;i++)
+            c.actions=new Button[4];
+            for(int i=0;i<4;i++)
             {
                 var bg=Plate(root,"Action"+i,0,-271,1144,108,i==0?Teal:Tile);
                 bg.raycastTarget=true;

@@ -43,6 +43,7 @@ public sealed class HallRuntimeCheck : MonoBehaviour
         if(!finished && Time.realtimeSinceStartup-startedTime>150)
         {
             File.WriteAllText(Work+"/runtime-result.txt","FAIL timeout at "+stage);
+            if(File.Exists(Marker)) File.Delete(Marker);
             finished=true; EditorApplication.isPlaying=false;
         }
     }
@@ -55,6 +56,8 @@ public sealed class HallRuntimeCheck : MonoBehaviour
     {
         if(value) return;
         File.WriteAllText(Work+"/runtime-result.txt","FAIL "+stage+"\n"+message);
+        if(File.Exists(Marker)) File.Delete(Marker);
+        finished=true;
         EditorApplication.delayCall+=()=>EditorApplication.isPlaying=false;
         throw new Exception(message);
     }
@@ -527,12 +530,111 @@ public sealed class HallRuntimeCheck : MonoBehaviour
         Expect(ProcedureIntake.Page.Finished);
         HallRecords.Progress.leftHanded=false;yield return new WaitForSeconds(.3f);
         Capture("op-confirmed",true);
+        Check(ActionLabels(ui).SequenceEqual(new[]{"继续 S07 问询","返回大厅复盘"}),"S06 result must offer continue and return: "+string.Join(",",ActionLabels(ui)));
         var archive=JsonUtility.FromJson<TrainingArchive>(File.ReadAllText(Path.Combine(HallRecords.SaveDirectory,"sessions.json")));
         var saved=archive.records.Single(r=>r.id==id);
         Check(saved.status=="进行中" && saved.events.Count(e=>e.step=="S06" && e.kind=="完成")==1 &&
             saved.events.Any(e=>e.step=="S06" && e.kind=="异常") && saved.events.Any(e=>e.step=="S06" && e.kind=="纠正")
             && !saved.events.Any(e=>e.step=="S07" || e.step=="S59"),"Incorrect intake checkpoint on disk");
         File.AppendAllText(Work+"/intake.txt","\n"+string.Join("\n",saved.events.Select(e=>e.step+" "+e.kind+" "+e.message)));
+        Pass(stage);
+    }
+    static string[] ActionLabels(ProcedureIntake ui)=>ui.actions.Where(b=>b.gameObject.activeInHierarchy).Select(b=>b.GetComponentInChildren<Text>(true).text).ToArray();
+    // Locate intake buttons by purpose (label), not by their order on the panel.
+    Button Action(ProcedureIntake ui,string label)
+    {
+        var matches=ui.actions.Where(b=>b.gameObject.activeInHierarchy && b.GetComponentInChildren<Text>(true).text.StartsWith(label)).ToArray();
+        Check(matches.Length==1,"Expected one intake button '"+label+"', found "+matches.Length+": "+string.Join(",",ActionLabels(ui)));
+        return matches[0];
+    }
+    IEnumerator PressButton(Button b,bool leftHand=false)
+    {
+        yield return Aim(b,leftHand);
+        Trigger(true,leftHand); yield return new WaitForSeconds(.13f);
+        var data=FindObjectOfType<AutoInputModule>().GetData(0);
+        Check(data.pointerPress==b.gameObject,"Wrong press, current ray "+rig.pointer.currTarget+" pressed "+data.pointerPress+" paused "+HallRigUI.GameplayPaused);
+        Trigger(false,leftHand); yield return new WaitForSeconds(.13f);
+    }
+    IEnumerator CheckHistory()
+    {
+        var ui=FindObjectOfType<ProcedureIntake>();
+        var pre=ui.preop;
+        var record=TrainingSession.Current.Record;
+        var id=record.id;
+        void Tap(string label)=>Action(ui,label).onClick.Invoke();
+        int Count(string step,string kind)=>record.events.Count(e=>e.step==step && e.kind==kind);
+        void Expect(PreopCheck.Page p)=>Check(ui.Current==ProcedureIntake.Page.Handoff && pre.Current==p,"Expected S07 "+p+" got "+ui.Current+"/"+pre.Current+" "+ui.note.text);
+
+        stage="S07 opens only after an explicit, saved continue";
+        Check(pre && !pre.Active && pre.cards!=null && pre.cards.Length==3,"PreopCheck missing or does not have 3 S07 cards");
+        yield return new WaitForSeconds(.6f);
+        Check(ui.Current==ProcedureIntake.Page.Finished && !record.events.Any(e=>e.step=="S07"),"S07 started without the player");
+        float elapsed=record.elapsedSeconds; record.elapsedSeconds=-20; int prior=record.events.Count;
+        Tap("继续 S07");
+        Check(ui.Current==ProcedureIntake.Page.Finished && !pre.Active && record.events.Count==prior && ui.note.text.Contains("保存失败"),"Failed save still entered S07");
+        record.elapsedSeconds=elapsed;
+        yield return PressButton(Action(ui,"继续 S07"));
+        Expect(PreopCheck.Page.Menu);
+        Check(ActionLabels(ui).SequenceEqual(new[]{"询问：过敏史","询问：用药史","询问：既往史","完成问询"}),"Unexpected S07 menu buttons: "+string.Join(",",ActionLabels(ui)));
+        Check(Count("S07","流程")==1 && Count("S07","完成")==0 && ui.stageLabel.text.StartsWith("S07"),"Bad S07 entry record");
+        Capture("op-s07-menu",true); Pass(stage);
+
+        stage="S07 per-card state, missing item, out-of-order fill-in preserves prior answers";
+        Tap("完成问询"); Expect(PreopCheck.Page.Menu);
+        Check(ui.note.text.Contains("漏项") && ui.note.text.Contains(pre.cards[0].label) && ui.note.text.Contains(pre.cards[1].label) && ui.note.text.Contains(pre.cards[2].label) && Count("S07","提示")==1,"Initial missing-item check failed");
+        yield return PressButton(Action(ui,"询问：过敏史"));
+        Expect(PreopCheck.Page.Answer);
+        Check(pre.cards[0].asked && pre.cards[0].answered && !pre.cards[0].needsReview && !pre.cards[0].recorded,"Card 0 state wrong after ask");
+        yield return PressButton(Action(ui,"无异常，记录"));
+        Expect(PreopCheck.Page.Menu);
+        Check(pre.cards[0].Resolved && !pre.cards[1].asked && !pre.cards[2].asked,"Card 0 record affected other cards");
+        // Skip card 1 (medication) and ask card 2 with an abnormal answer, then return to menu unresolved.
+        pre.cards[1].abnormal=true;
+        yield return PressButton(Action(ui,"询问：既往史"));
+        Expect(PreopCheck.Page.Answer);
+        Tap("返回问询清单"); Expect(PreopCheck.Page.Menu);
+        Check(pre.cards[0].Resolved && !pre.cards[1].asked && pre.cards[2].asked && pre.cards[2].answered && !pre.cards[2].recorded,"Per-card independent flags corrupted");
+        Tap("完成问询"); Expect(PreopCheck.Page.Menu);
+        Check(ui.note.text.Contains("漏项") && ui.note.text.Contains(pre.cards[1].label) && !ui.note.text.Contains(pre.cards[0].label),"Missing-item prompt did not isolate unasked card 1: "+ui.note.text);
+        // Fill in the skipped medication card (with abnormal=true) and finish recording card 2, verifying card 0 stays intact.
+        Tap("待记录：既往史"); Expect(PreopCheck.Page.Answer); Tap("无异常，记录"); Expect(PreopCheck.Page.Menu);
+        Check(pre.cards[0].Resolved && pre.cards[2].Resolved && !pre.cards[1].asked,"Recording card 2 lost card 0");
+        Tap("询问：用药史"); Expect(PreopCheck.Page.Answer);
+        Check(pre.cards[0].Resolved && pre.cards[2].Resolved && pre.cards[1].asked && pre.cards[1].answered && pre.cards[1].needsReview,"Filling in card 1 altered prior answers");
+        Capture("op-s07-answer",true);
+        Pass(stage);
+
+        stage="S07 unhandled risk blocks completion, help review, failed save guard and finish";
+        Tap("无异常，记录"); Expect(PreopCheck.Page.Answer);
+        Check(Count("S07","错误")==1 && !pre.cards[1].recorded && pre.cards[1].needsReview,"Unreviewed abnormal medication answer was accepted");
+        Tap("返回问询清单"); Expect(PreopCheck.Page.Menu);
+        Check(ActionLabels(ui).SequenceEqual(new[]{"已核实：过敏史","待复核：用药史","已核实：既往史","完成问询"}),"Pending review tag missing on menu: "+string.Join(",",ActionLabels(ui)));
+        Tap("完成问询"); Expect(PreopCheck.Page.Menu);
+        Check(Count("S07","错误")==2 && ui.note.text.Contains("未处理异常") && ui.note.text.Contains(pre.cards[1].label) && Count("S07","完成")==0,"Complete button bypassed unhandled abnormal answer");
+        Tap("待复核：用药史"); Expect(PreopCheck.Page.Answer);
+        Tap("有疑点，请求复核"); Expect(PreopCheck.Page.Review);
+        Check(Count("S07","求助")==1,"Help request not recorded");
+        Capture("op-s07-review",true);
+        elapsed=record.elapsedSeconds; record.elapsedSeconds=-20; prior=record.events.Count;
+        Tap("按复核意见记录"); Expect(PreopCheck.Page.Review);
+        Check(record.events.Count==prior && ui.note.text.Contains("保存失败") && !pre.cards[1].recorded,"Failed S07 save advanced the page");
+        record.elapsedSeconds=elapsed;
+        Tap("按复核意见记录"); Expect(PreopCheck.Page.Menu);
+        Check(pre.cards.All(c=>c.Resolved) && pre.cards[1].reviewed && Count("S07","纠正")==1,"Review result or prior cards not kept");
+        // Re-viewing an already verified card must preserve all answers.
+        Tap("已核实：过敏史"); Expect(PreopCheck.Page.Answer); Tap("返回问询清单"); Expect(PreopCheck.Page.Menu);
+        Check(pre.cards.All(c=>c.Resolved),"Re-opening a card lost its verified state");
+        Capture("op-s07-ready",true);
+        yield return PressButton(Action(ui,"完成问询"));
+        Expect(PreopCheck.Page.Finished);
+        Check(ActionLabels(ui).SequenceEqual(new[]{"返回大厅复盘"}),"S07 result offered extra actions");
+        Capture("op-s07-done",true);
+        pre.cards[1].abnormal=false;
+        var archive=JsonUtility.FromJson<TrainingArchive>(File.ReadAllText(Path.Combine(HallRecords.SaveDirectory,"sessions.json")));
+        var saved=archive.records.Single(r=>r.id==id);
+        Check(saved.status=="进行中" && saved.events.Count(e=>e.step=="S06" && e.kind=="完成")==1 && saved.events.Count(e=>e.step=="S07" && e.kind=="完成")==1
+            && saved.events.Count(e=>e.step=="S07" && e.kind=="流程")==1 && !saved.events.Any(e=>e.step=="S08" || e.step=="S59"),"Incorrect S07 checkpoint on disk");
+        File.AppendAllText(Work+"/intake.txt","\n--- S07\n"+string.Join("\n",saved.events.Where(e=>e.step=="S07").Select(e=>e.step+" "+e.kind+" "+e.message)));
         Pass(stage);
     }
     IEnumerator Start()
@@ -569,13 +671,14 @@ public sealed class HallRuntimeCheck : MonoBehaviour
             Check(TrainingSession.Current && TrainingSession.Current.Record.mode=="引导学习","Start button did not transfer session");
             Pass(stage);
             yield return CheckIntake();
-            stage="S06 return to hall with unfinished status";
-            FindObjectOfType<ProcedureIntake>().actions[0].onClick.Invoke();
+            yield return CheckHistory();
+            stage="S07 return to hall with unfinished status";
+            Action(FindObjectOfType<ProcedureIntake>(),"返回大厅复盘").onClick.Invoke();
             deadline=Time.realtimeSinceStartup+12f;
             while(SceneManager.GetActiveScene().name!="学习大厅" && Time.realtimeSinceStartup<deadline) yield return null;
             Check(SceneManager.GetActiveScene().name=="学习大厅","Return to hall timed out");
             yield return FindRig();
-            Check(!TrainingSession.Current && hall.detailPage.activeSelf && HallRecords.Records.Last().status=="未完成（返回大厅）" && hall.detailText.text.Contains("护士已确认"),"Review lost the incomplete record");
+            Check(!TrainingSession.Current && hall.detailPage.activeSelf && HallRecords.Records.Last().status=="未完成（返回大厅）" && hall.detailText.text.Contains("病史、用药与过敏三项问询已完成并核实"),"Review lost the S07 record");
             Capture("op-review",true); Pass(stage);
             FinishTests();
             yield break;
@@ -678,12 +781,18 @@ public sealed class HallRuntimeCheck : MonoBehaviour
         Check(SceneManager.GetActiveScene().name=="小手术操作室" && !TrainingSession.Current.IsLoading && TrainingSession.Current.Record.status=="进行中","Failed save changed scene or ended session");
         Check(!string.IsNullOrEmpty(TrainingSession.Current.LoadingError) && rig.pauseStatus.text.Contains("保存失败"),"Failed save was not shown in pause UI");
         HallRecords.Progress.attempts=savedAttempts; Pass(stage);
-        stage="return and truthful review";
-        TrainingSession.Current.AddEvent("S05","自动验证：真实事件接口检查","验证"); TrainingSession.Current.ReturnToHall();
+        stage="S06 only: return button leaves S07 unstarted";
+        TrainingSession.Current.AddEvent("S05","自动验证：真实事件接口检查","验证");
+        rig.Resume(); yield return new WaitForSeconds(.3f);
+        Check(!HallRigUI.GameplayPaused,"Could not resume before returning");
+        var intakeUi=FindObjectOfType<ProcedureIntake>();
+        Check(intakeUi.Current==ProcedureIntake.Page.Finished && !intakeUi.preop.Active,"S06 result page lost before return");
+        yield return PressButton(Action(intakeUi,"返回大厅复盘"));
         while(SceneManager.GetActiveScene().name!="学习大厅") yield return null;
         yield return FindRig(); yield return new WaitForSeconds(.2f);
         Check(!TrainingSession.Current && hall.detailPage.activeSelf,"Return did not show review");
         Check(HallRecords.Records.Last().status=="未完成（返回大厅）","Incomplete run was reported as complete");
+        Check(!HallRecords.Records.Last().events.Any(e=>e.step=="S07"),"Returning from S06 wrote S07");
         Check(hall.detailText.text.Contains("真实事件接口检查"),"Review did not display actual event"); Pass(stage);
         Capture("review");
         stage="followup return and completion API";

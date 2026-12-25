@@ -6,7 +6,8 @@ namespace ShuQi.VR
 {
     public sealed class ProcedureIntake : MonoBehaviour
     {
-        public enum Page { Chart, Plan, Goal, Ready, Ask, Band, Compare, Stop, Readback, Finished }
+        // Handoff: S06 is saved and PreopCheck now owns the shared panel (S07+).
+        public enum Page { Chart, Plan, Goal, Ready, Ask, Band, Compare, Stop, Readback, Finished, Handoff }
         public Page Current { get; private set; }
         public int Field { get; private set; }
         public bool Moving { get; private set; }
@@ -28,15 +29,19 @@ namespace ShuQi.VR
         public Image[] segments;
 
         static readonly string[] Fields={"姓名","出生日期","拟行手术","手术部位"};
-        static readonly Color Mint=new Color(.34f,.96f,.81f), Warning=new Color(1,.74f,.42f);
+        static readonly Color Mint=new Color(.34f,.96f,.81f), Warning=new Color(1,.74f,.42f),
+            PrimaryButton=new Color32(6,128,128,255), SecondaryButton=new Color32(27,58,76,255);
+        public PreopCheck preop;
         TrainingSession session;
         bool preview;
+        public TrainingSession Session => session;
+        public bool Preview => preview;
         Quaternion nurseRest;
         Coroutine gesture;
-        bool Guided => preview || session.Record.mode=="引导学习";
+        public bool Guided => preview || session.Record.mode=="引导学习";
         bool AtBed => Current>=Page.Ask;
         string Step => AtBed?"S06":"S05";
-        bool Busy => Moving || HallRigUI.GameplayPaused || rig.ManualPause || rig.Transitioning ||
+        public bool Busy => Moving || HallRigUI.GameplayPaused || rig.ManualPause || rig.Transitioning ||
                      rig.TrackingSuspended || (!preview && (!session || session.IsLoading));
         string ChartValue => Field==0?patientName:Field==1?birthDate:Field==2?plannedProcedure:plannedSite;
         string OtherValue => Field==0?bandName:Field==1?bandBirthDate:Field==2?statedProcedure:statedSite;
@@ -47,17 +52,42 @@ namespace ShuQi.VR
         void Awake()
         {
             nurseRest=nurseHead.localRotation;
+            if(!preop) preop=GetComponent<PreopCheck>();
+            if(!preop) preop=gameObject.AddComponent<PreopCheck>();
+            preop.intake=this;
+            EnsureActions(Mathf.Max(4,preop.cards!=null?preop.cards.Length+1:4));
             wristButton.onClick.AddListener(()=>{ if(Current==Page.Band) Choose(0); });
-            for(int i=0;i<actions.Length;i++)
+            for(int i=0;i<actions.Length;i++) BindAction(i);
+        }
+
+        void BindAction(int index)
+        {
+            actions[index].onClick.RemoveAllListeners();
+            actions[index].onClick.AddListener(()=>Choose(index));
+        }
+
+        public void EnsureActions(int count)
+        {
+            if(actions==null || actions.Length==0 || actions.Length>=count) return;
+            int old=actions.Length;
+            var template=actions[old-1];
+            System.Array.Resize(ref actions,count);
+            for(int i=old;i<count;i++)
             {
-                int index=i;
-                actions[i].onClick.AddListener(()=>Choose(index));
+                var clone=Instantiate(template.gameObject,template.transform.parent);
+                clone.name="Action"+i;
+                var b=clone.GetComponent<Button>();
+                b.onClick=new Button.ButtonClickedEvent();
+                actions[i]=b;
+                if(Application.isPlaying) BindAction(i);
             }
         }
 
         void Choose(int option)
         {
             if(Busy || !actions[option].gameObject.activeInHierarchy) return;
+            // One click has exactly one handler: after the handoff every press goes to PreopCheck.
+            if(Current==Page.Handoff) { preop.Choose(option); return; }
             switch(Current)
             {
                 case Page.Chart:
@@ -121,7 +151,9 @@ namespace ShuQi.VR
                     if(Record("身份两项、拟行手术与部位已读回，护士已确认","完成")) { Nod(); Show(Page.Finished); }
                     break;
                 case Page.Finished:
-                    rig.ReturnToHall();
+                    if(option==1) { rig.ReturnToHall(); return; }
+                    // Continue only once the S07 entry event is on disk; otherwise stay on the S06 result.
+                    if(preop.Begin()) Current=Page.Handoff;
                     break;
             }
         }
@@ -189,14 +221,19 @@ namespace ShuQi.VR
             Moving=false;
         }
 
-        bool Record(string message,string kind="操作")
+        bool Record(string message,string kind="操作") => Record(Step,message,kind);
+
+        // Shared by PreopCheck with an explicit step number.
+        public bool Record(string step,string message,string kind="操作")
         {
-            if(preview || session.TryStep(Step,message,kind)) return true;
+            if(preview || session.TryStep(step,message,kind)) return true;
             Notice("保存失败，当前进度已保留。请重试刚才的操作。",true);
             return false;
         }
 
-        void Notice(string message,bool alert=false)
+        public void Nurse() => Nod();
+
+        public void Notice(string message,bool alert=false)
         {
             note.color=alert?Warning:Mint;
             note.text=message;
@@ -205,12 +242,20 @@ namespace ShuQi.VR
         void Show(Page page)
         {
             Current=page;
-            stageLabel.text=AtBed?"S06    床旁核对":"S05    术前病历";
-            caseLabel.text=(preview?TrainingRecord.CaseLabel+"    /    预览 · 不记录":session.Record.DisplayCase+"    /    "+session.Record.mode);
-            diagram.SetActive(!AtBed);
-            wristButton.transform.parent.gameObject.SetActive(page==Page.Band);
             int index=AtBed? (page==Page.Ask?0:page==Page.Band?1:page==Page.Readback?6:page==Page.Finished?7:2+Field) : (int)page;
-            int count=AtBed?8:4;
+            Layout(AtBed?"S06    床旁核对":"S05    术前病历",index,AtBed?8:4,AtBed);
+            wristButton.transform.parent.gameObject.SetActive(page==Page.Band);
+            ShowContent(page);
+        }
+
+        // Shared panel frame: stage title, case label, progress bar and text width.
+        public void Layout(string stage,int index,int count,bool wide)
+        {
+            stageLabel.text=stage;
+            caseLabel.text=(preview?TrainingRecord.CaseLabel+"    /    预览 · 不记录":session.Record.DisplayCase+"    /    "+session.Record.mode);
+            diagram.SetActive(!wide);
+            wristButton.transform.parent.gameObject.SetActive(false);
+            count=Mathf.Clamp(count,1,segments.Length);
             progress.text=(index+1).ToString("00")+"  /  "+count.ToString("00");
             for(int i=0;i<segments.Length;i++)
             {
@@ -222,10 +267,14 @@ namespace ShuQi.VR
             }
             foreach(var t in new[]{heading,description})
             {
-                t.rectTransform.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal,AtBed?1144:811);
+                t.rectTransform.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal,wide?1144:811);
                 var pos=t.rectTransform.anchoredPosition;
-                t.rectTransform.anchoredPosition=new Vector2(AtBed?0:167,pos.y);
+                t.rectTransform.anchoredPosition=new Vector2(wide?0:167,pos.y);
             }
+        }
+
+        void ShowContent(Page page)
+        {
             switch(page)
             {
                 case Page.Chart:
@@ -271,14 +320,15 @@ namespace ShuQi.VR
                         "确认四项内容后，请护士复核。","读回并请护士确认","重新核对");
                     break;
                 case Page.Finished:
-                    Content("入场核对完成","护士    「身份、手术及部位已核实。」\n下一步    S07  病史与过敏问询（待接入）",
-                        "当前病例仍未完成。返回大厅可查看本轮记录。","返回大厅复盘");
+                    Content("入场核对完成","护士    「身份、手术及部位已核实。」\n下一步    S07  病史、用药与过敏问询",
+                        "可继续问询，或返回大厅查看本轮记录（病例仍未完成）。","继续 S07 问询","返回大厅复盘");
                     break;
             }
         }
 
-        void Content(string title,string body,string hint,params string[] labels)
+        public void Content(string title,string body,string hint,params string[] labels)
         {
+            if(labels.Length>actions.Length) EnsureActions(labels.Length);
             heading.text=title;
             description.text=body;
             Notice(hint);
@@ -292,6 +342,14 @@ namespace ShuQi.VR
                 rect.sizeDelta=new Vector2(w-16,108);
                 b.GetComponentInChildren<Text>(true).text=labels[i];
             }
+            Highlight(0);
+        }
+
+        public void Highlight(int primary)
+        {
+            for(int i=0;i<actions.Length;i++)
+                if(actions[i] && actions[i].targetGraphic)
+                    actions[i].targetGraphic.color=i==primary?PrimaryButton:SecondaryButton;
         }
     }
 }

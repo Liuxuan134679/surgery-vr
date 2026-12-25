@@ -35,6 +35,8 @@ namespace ShuQi.Editor
                 if(command=="apply") Apply();
                 else if(command=="validate") Validate();
                 else if(command=="playtest") { File.WriteAllText("Temp/HallRuntimeCheck.active","1"); EditorApplication.isPlaying=true; }
+                else if(command=="procedure") { File.WriteAllText("Temp/HallRuntimeCheck.active","procedure"); EditorApplication.isPlaying=true; }
+                else if(command=="preop") ProcedureIntakeSetup.InstallPreop();
                 else if(command=="views") ExportViews();
                 else if(command=="polish") Polish();
                 else if(command=="materials") FinishMaterials();
@@ -585,6 +587,14 @@ namespace ShuQi.Editor
                         var buttons=hall.uiRoot.GetComponentsInChildren<Button>(true);
                         foreach(string required in new[]{"ModeGuided","ModeIndependent","StartSurgery","OpenCase","OpenCalibration","OpenPractice","OpenReview","StartPractice","ResetTools","DetailBack","RetryFullCase"})
                             Require(buttons.Count(b=>b.name==required)==1,"Hall button missing or duplicated: "+required);
+                    }
+                    if(name=="小手术操作室")
+                    {
+                        var intakeObj=Find(scene,"ProcedureIntake");
+                        Require(intakeObj,"ProcedureIntake missing");
+                        var intake=intakeObj.GetComponent<ProcedureIntake>();
+                        Require(intake && intake.rig && intake.panel && intake.band && intake.wristButton && intake.actions!=null && intake.actions.Length>=3,"ProcedureIntake references incomplete");
+                        if(intake.preop) Require(intake.preop.cards!=null && intake.preop.cards.Length>=3,"PreopCheck requires at least 3 S07 history cards");
                     }
                     foreach(var root in scene.GetRootGameObjects()) foreach(var t in root.GetComponentsInChildren<Transform>(true)) Require(GameObjectUtility.GetMonoBehavioursWithMissingScriptCount(t.gameObject)==0,"Missing script "+t.name);
                     reports.Add("PASS "+name+" shared UI, hand models, no distance grab, no missing scripts");
