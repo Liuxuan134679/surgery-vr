@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using UnityEngine;
+using UnityEngine.UI;
 
 namespace ShuQi.VR
 {
@@ -32,17 +33,22 @@ namespace ShuQi.VR
 
     // 术前核查（S07 起）。复用 ProcedureIntake 的面板、按钮和会话，
     // 按钮点击由 ProcedureIntake 在交接后唯一转发到这里，步骤号显式写入。
-    public sealed class PreopCheck : MonoBehaviour
+    public sealed partial class PreopCheck : MonoBehaviour
     {
+        public enum Stage { None, S07, S08 }
         public enum Page { Menu, Answer, Review, Finished }
+        public Stage CurrentStage { get; private set; }
         public Page Current { get; private set; }
-        public bool Active { get; private set; }
+        public bool Active => CurrentStage!=Stage.None;
         public bool Completed { get; private set; }
         public int Card { get; private set; }
         [NonSerialized] public ProcedureIntake intake;
 
         const string Step="S07";
         const string Unreviewed="（问答文案待医学审核）";
+
+        [Header("墙面同步展示板（可选，自动关联 BedsideChecklist_StaticUI）")]
+        public Transform bedsideBoard;
 
         [Header("S07 病史、用药与过敏问询（教学占位，待医学审核）")]
         public HistoryCard[] cards = DefaultCards();
@@ -87,14 +93,26 @@ namespace ShuQi.VR
             foreach(var c in cards) c.SyncRisk();
         }
 
+        public void SyncBoard(string title,string context,string footer)
+        {
+            if(!bedsideBoard && transform.parent) bedsideBoard=transform.parent.Find("BedsideChecklist_StaticUI");
+            if(!bedsideBoard) return;
+            var canvas=bedsideBoard.Find("Canvas");
+            if(!canvas) return;
+            void Set(string child,string val) { var t=canvas.Find(child)?.GetComponent<Text>(); if(t) t.text=val; }
+            Set("Title",title);
+            Set("Context",context);
+            Set("Footer",footer);
+        }
+
         public bool Begin()
         {
             if(Active || Completed) return false;
             if(cards==null || cards.Length==0) cards=DefaultCards();
             foreach(var c in cards) c.ResetState();
-            intake.EnsureActions(cards.Length+1);
+            intake.EnsureActions(Mathf.Max(4,cards.Length+1));
             if(!intake.Record(Step,"开始病史、用药与过敏问询","流程")) return false;
-            Active=true;
+            CurrentStage=Stage.S07;
             Show(Page.Menu);
             return true;
         }
@@ -102,6 +120,7 @@ namespace ShuQi.VR
         public void Choose(int option)
         {
             if(!Active) return;
+            if(CurrentStage==Stage.S08) { ChooseConsent(option); return; }
             SyncAll();
             switch(Current)
             {
@@ -174,7 +193,8 @@ namespace ShuQi.VR
                     Show(Page.Menu);
                     break;
                 case Page.Finished:
-                    intake.rig.ReturnToHall();
+                    if(option==1) { intake.rig.ReturnToHall(); return; }
+                    BeginConsent();
                     break;
             }
         }
@@ -208,6 +228,9 @@ namespace ShuQi.VR
             int resolved=cards.Count(c=>c.Resolved);
             int index=page==Page.Finished?cards.Length:Mathf.Min(resolved,cards.Length-1);
             intake.Layout("S07  病史、用药与过敏",index,total,true);
+            SyncBoard("S07 病史、用药与过敏",
+                string.Join("  ·  ",cards.Select(CardTag)),
+                page==Page.Finished?"S07 已核实  ·  下一步 S08 知情同意":"床旁术前核查  ·  LIP-UB-01");
             switch(page)
             {
                 case Page.Menu:
@@ -232,8 +255,8 @@ namespace ShuQi.VR
                         "按复核意见记录后返回问询清单，已记录的其他项目会保留。"+Unreviewed,"按复核意见记录");
                     break;
                 case Page.Finished:
-                    intake.Content("病史、用药与过敏问询完成",Status()+"\n下一步    S08  说明手术并确认知情同意（待接入）",
-                        "当前病例仍未完成。返回大厅可查看本轮记录。","返回大厅复盘");
+                    intake.Content("病史、用药与过敏问询完成",Status()+"\n下一步    S08  说明手术并确认知情同意",
+                        "可继续知情同意核实，或返回大厅查看本轮记录（病例仍未完成）。","继续 S08 知情同意","返回大厅复盘");
                     break;
             }
         }

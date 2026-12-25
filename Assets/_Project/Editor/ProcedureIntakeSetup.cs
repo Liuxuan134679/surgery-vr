@@ -86,7 +86,7 @@ namespace ShuQi.Editor
             }
         }
 
-        [MenuItem("ShuQi/Procedure Room/Configure S07 Preop Check")]
+        [MenuItem("ShuQi/Procedure Room/Configure Preop Check (S07-S08)")]
         public static void InstallPreop()
         {
             if(EditorApplication.isPlayingOrWillChangePlaymode) throw new InvalidOperationException("Exit Play Mode before configuring S07");
@@ -123,6 +123,15 @@ namespace ShuQi.Editor
                     }
                     changed=true;
                 }
+                var board=root.Find("BedsideChecklist_StaticUI");
+                if(board && preop.bedsideBoard!=board)
+                {
+                    preop.bedsideBoard=board;
+                    changed=true;
+                }
+                if(string.IsNullOrWhiteSpace(preop.consentPatientName)) { preop.consentPatientName=intake.patientName; changed=true; }
+                if(string.IsNullOrWhiteSpace(preop.consentProcedure)) { preop.consentProcedure=intake.plannedProcedure; changed=true; }
+                if(string.IsNullOrWhiteSpace(preop.consentSite)) { preop.consentSite=intake.plannedSite; changed=true; }
                 if(intake.preop!=preop)
                 {
                     intake.preop=preop;
@@ -135,7 +144,7 @@ namespace ShuQi.Editor
                     EditorSceneManager.MarkSceneDirty(scene);
                     if(!EditorSceneManager.SaveScene(scene)) throw new Exception("Could not save S07 PreopCheck");
                 }
-                Debug.Log("S07 PREOP READY / cards="+(preop.cards!=null?preop.cards.Length:0)+" / actions="+(intake.actions!=null?intake.actions.Length:0));
+                Debug.Log("PREOP S07-S08 READY / cards="+(preop.cards!=null?preop.cards.Length:0)+" / actions="+(intake.actions!=null?intake.actions.Length:0)+" / board="+(preop.bedsideBoard!=null));
             }
             finally
             {

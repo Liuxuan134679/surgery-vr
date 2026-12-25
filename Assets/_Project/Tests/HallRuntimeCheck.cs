@@ -627,7 +627,7 @@ public sealed class HallRuntimeCheck : MonoBehaviour
         Capture("op-s07-ready",true);
         yield return PressButton(Action(ui,"完成问询"));
         Expect(PreopCheck.Page.Finished);
-        Check(ActionLabels(ui).SequenceEqual(new[]{"返回大厅复盘"}),"S07 result offered extra actions");
+        Check(ActionLabels(ui).SequenceEqual(new[]{"继续 S08 知情同意","返回大厅复盘"}),"S07 result must offer continue S08 and return: "+string.Join(",",ActionLabels(ui)));
         Capture("op-s07-done",true);
         pre.cards[1].abnormal=false;
         var archive=JsonUtility.FromJson<TrainingArchive>(File.ReadAllText(Path.Combine(HallRecords.SaveDirectory,"sessions.json")));
@@ -635,6 +635,126 @@ public sealed class HallRuntimeCheck : MonoBehaviour
         Check(saved.status=="进行中" && saved.events.Count(e=>e.step=="S06" && e.kind=="完成")==1 && saved.events.Count(e=>e.step=="S07" && e.kind=="完成")==1
             && saved.events.Count(e=>e.step=="S07" && e.kind=="流程")==1 && !saved.events.Any(e=>e.step=="S08" || e.step=="S59"),"Incorrect S07 checkpoint on disk");
         File.AppendAllText(Work+"/intake.txt","\n--- S07\n"+string.Join("\n",saved.events.Where(e=>e.step=="S07").Select(e=>e.step+" "+e.kind+" "+e.message)));
+        Pass(stage);
+    }
+    IEnumerator CheckConsent()
+    {
+        var ui=FindObjectOfType<ProcedureIntake>();
+        var pre=ui.preop;
+        var record=TrainingSession.Current.Record;
+        var id=record.id;
+        void Tap(string label)=>Action(ui,label).onClick.Invoke();
+        int Count(string step,string kind)=>record.events.Count(e=>e.step==step && e.kind==kind);
+        void Expect(PreopCheck.ConsentPage p)=>Check(ui.Current==ProcedureIntake.Page.Handoff && pre.CurrentStage==PreopCheck.Stage.S08 && pre.CurrentConsent==p,"Expected S08 "+p+" got "+ui.Current+"/"+pre.CurrentStage+"/"+pre.CurrentConsent+" "+ui.note.text);
+
+        stage="S08 opens only after explicit saved continue and syncs bedside board";
+        yield return new WaitForSeconds(.45f);
+        Check(pre.CurrentStage==PreopCheck.Stage.S07 && pre.Current==PreopCheck.Page.Finished && !record.events.Any(e=>e.step=="S08"),"S08 auto-started");
+        float elapsed=record.elapsedSeconds; record.elapsedSeconds=-20; int prior=record.events.Count;
+        Tap("继续 S08");
+        Check(pre.CurrentStage==PreopCheck.Stage.S07 && record.events.Count==prior && ui.note.text.Contains("保存失败"),"Failed save entered S08");
+        record.elapsedSeconds=elapsed;
+        yield return PressButton(Action(ui,"继续 S08"));
+        Expect(PreopCheck.ConsentPage.Menu);
+        Check(ActionLabels(ui).SequenceEqual(new[]{"说明：过程答疑","核对：同意记录","询问：患者意愿","完成同意确认"}),"Unexpected S08 menu buttons: "+string.Join(",",ActionLabels(ui)));
+        Check(Count("S08","流程")==1 && Count("S08","完成")==0 && ui.stageLabel.text.StartsWith("S08"),"Bad S08 entry record");
+        Check(pre.bedsideBoard && pre.bedsideBoard.Find("Canvas/Title").GetComponent<Text>().text.Contains("S08"),"Bedside board did not sync S08");
+        Capture("op-s08-menu",true); Pass(stage);
+
+        stage="S08 sign-only trap blocked, X01 consent record conflict and team correction";
+        Tap("完成同意确认"); Expect(PreopCheck.ConsentPage.Menu);
+        Check(ui.note.text.Contains("漏项") && Count("S08","提示")==1,"S08 missing-item check failed");
+        Tap("询问：患者意愿"); Expect(PreopCheck.ConsentPage.Menu);
+        Check(ui.note.text.Contains("信息不足") && Count("S08","提示")==2,"Willingness allowed before explanation");
+        yield return PressButton(Action(ui,"核对：同意记录"));
+        Expect(PreopCheck.ConsentPage.Form);
+        Tap("仅看已签字通过"); Expect(PreopCheck.ConsentPage.Form);
+        Check(!pre.consentContentChecked && !pre.consentRecordVerified && Count("S08","错误")==1 && ui.note.text.Contains("仅看「已签字」不能通过"),"Sign-only shortcut passed S08");
+        Capture("op-s08-form-trap",true);
+        pre.consentSite="前胸";
+        Tap("核对记录条款"); Expect(PreopCheck.ConsentPage.FormStop);
+        Check(Count("S08","异常")==1 && !pre.consentRecordVerified,"X01 consent conflict not blocked");
+        Capture("op-s08-form-stop",true);
+        Tap("请求团队复核记录"); Expect(PreopCheck.ConsentPage.Form);
+        Check(pre.consentSite==ui.plannedSite && Count("S08","纠正")==1,"Consent X01 correction failed");
+        Tap("核对记录条款"); Expect(PreopCheck.ConsentPage.Form);
+        Check(pre.consentContentChecked && !pre.consentRecordVerified,"Clause check did not advance form");
+        Tap("确认同意记录有效"); Expect(PreopCheck.ConsentPage.Menu);
+        Check(pre.consentRecordVerified,"Consent record verification lost");
+        Pass(stage);
+
+        stage="S08 explanation Q&A, willingness confirmation, failed save guard and finish";
+        Tap("说明：过程答疑"); Expect(PreopCheck.ConsentPage.Explain);
+        Tap("催促直接签字不解释"); Expect(PreopCheck.ConsentPage.Explain);
+        Check(!pre.consentExplained && Count("S08","错误")==2,"Dismissive explanation passed");
+        Capture("op-s08-explain",true);
+        yield return PressButton(Action(ui,"说明清醒局麻与伤口"));
+        Expect(PreopCheck.ConsentPage.Menu);
+        Check(pre.consentExplained && pre.consentRecordVerified,"Explanation lost consent record state");
+        Tap("询问：患者意愿"); Expect(PreopCheck.ConsentPage.Willingness);
+        Capture("op-s08-willing",true);
+        elapsed=record.elapsedSeconds; record.elapsedSeconds=-20; prior=record.events.Count;
+        Tap("患者理解并同意继续"); Expect(PreopCheck.ConsentPage.Willingness);
+        Check(record.events.Count==prior && !pre.consentWillingnessConfirmed && ui.note.text.Contains("保存失败"),"Failed S08 save advanced willingness");
+        record.elapsedSeconds=elapsed;
+        Tap("患者理解并同意继续"); Expect(PreopCheck.ConsentPage.Menu);
+        Check(pre.consentWillingnessConfirmed,"Willingness not recorded");
+        yield return PressButton(Action(ui,"完成同意确认"));
+        Expect(PreopCheck.ConsentPage.Finished);
+        Check(ActionLabels(ui).SequenceEqual(new[]{"返回大厅复盘"}),"S08 result offered extra actions");
+        Capture("op-s08-done",true);
+        var archive=JsonUtility.FromJson<TrainingArchive>(File.ReadAllText(Path.Combine(HallRecords.SaveDirectory,"sessions.json")));
+        var saved=archive.records.Single(r=>r.id==id);
+        Check(saved.status=="进行中" && saved.events.Count(e=>e.step=="S07" && e.kind=="完成")==1 && saved.events.Count(e=>e.step=="S08" && e.kind=="完成")==1
+            && saved.events.Count(e=>e.step=="S08" && e.kind=="流程")==1 && !saved.events.Any(e=>e.step=="S09" || e.step=="S59"),"Incorrect S08 checkpoint on disk");
+        File.AppendAllText(Work+"/intake.txt","\n--- S08\n"+string.Join("\n",saved.events.Where(e=>e.step=="S08").Select(e=>e.step+" "+e.kind+" "+e.message)));
+        Pass(stage);
+    }
+    IEnumerator CheckConsentRefusal()
+    {
+        stage="S08 patient refusal safely stops progression, preserves reason and returns";
+        hall.ShowHome(); hall.StartSurgery();
+        float deadline=Time.realtimeSinceStartup+12f;
+        while(SceneManager.GetActiveScene().name!="小手术操作室" && Time.realtimeSinceStartup<deadline) yield return null;
+        Check(SceneManager.GetActiveScene().name=="小手术操作室","Refusal test scene load timeout");
+        yield return FindRig();
+        var ui=FindObjectOfType<ProcedureIntake>();
+        var pre=ui.preop;
+        yield return new WaitForSeconds(.45f);
+        void Tap(string label)=>Action(ui,label).onClick.Invoke();
+        // Fast-forward S05 -> S06 -> S07 cleanly into S08.
+        Tap("查看手术计划"); Tap("选择本例目标"); Tap("切除上背部肿物"); Tap("前往床旁");
+        yield return new WaitForSeconds(.95f);
+        Tap("请说出姓名和生日"); Tap("读取患者腕带");
+        for(int i=0;i<4;i++) Tap("信息一致");
+        Tap("读回并请护士确认"); Tap("继续 S07");
+        Tap("询问：过敏史"); Tap("无异常，记录");
+        Tap("询问：用药史"); Tap("无异常，记录");
+        Tap("询问：既往史"); Tap("无异常，记录");
+        Tap("完成问询"); Tap("继续 S08");
+        pre.patientRefuses=true;
+        Tap("说明：过程答疑"); Tap("说明清醒局麻与伤口");
+        Tap("核对：同意记录"); Tap("核对记录条款"); Tap("确认同意记录有效");
+        Tap("询问：患者意愿");
+        Check(pre.CurrentConsent==PreopCheck.ConsentPage.Willingness,"Did not reach refusal willingness page");
+        Capture("op-s08-refuse-choice",true);
+        Tap("仍按已签字继续手术");
+        Check(pre.CurrentConsent==PreopCheck.ConsentPage.Willingness && !pre.ConsentCompleted && ui.note.text.Contains("撤回同意"),"Forced surgery past patient refusal");
+        yield return PressButton(Action(ui,"尊重意愿，停止手术"));
+        Check(pre.CurrentConsent==PreopCheck.ConsentPage.Refused && pre.ConsentRefused && !pre.ConsentCompleted,"Did not enter S08 Refused safe-stop page");
+        Check(ActionLabels(ui).SequenceEqual(new[]{"返回大厅复盘"}),"Refused page offered forward progression: "+string.Join(",",ActionLabels(ui)));
+        Capture("op-s08-refused",true);
+        var record=TrainingSession.Current.Record;
+        Check(record.events.Count(e=>e.step=="S08" && e.kind=="中止")==1 && !record.events.Any(e=>e.step=="S08" && e.kind=="完成"),"Refusal stop event or completion flag wrong");
+        File.AppendAllText(Work+"/intake.txt","\n--- S08 Refusal\n"+string.Join("\n",record.events.Where(e=>e.step=="S08").Select(e=>e.step+" "+e.kind+" "+e.message)));
+        Tap("返回大厅复盘");
+        deadline=Time.realtimeSinceStartup+12f;
+        while(SceneManager.GetActiveScene().name!="学习大厅" && Time.realtimeSinceStartup<deadline) yield return null;
+        Check(SceneManager.GetActiveScene().name=="学习大厅","Refusal return to hall timed out");
+        yield return FindRig();
+        var last=HallRecords.Records.Last();
+        Check(!TrainingSession.Current && hall.detailPage.activeSelf && last.status=="未完成（返回大厅）"
+            && hall.detailText.text.Contains("拒绝继续手术") && !last.events.Any(e=>e.step=="S08" && e.kind=="完成"),"Refusal reason missing or marked complete in review");
         Pass(stage);
     }
     IEnumerator Start()
@@ -672,14 +792,16 @@ public sealed class HallRuntimeCheck : MonoBehaviour
             Pass(stage);
             yield return CheckIntake();
             yield return CheckHistory();
-            stage="S07 return to hall with unfinished status";
+            yield return CheckConsent();
+            stage="S08 return to hall with unfinished status";
             Action(FindObjectOfType<ProcedureIntake>(),"返回大厅复盘").onClick.Invoke();
             deadline=Time.realtimeSinceStartup+12f;
             while(SceneManager.GetActiveScene().name!="学习大厅" && Time.realtimeSinceStartup<deadline) yield return null;
             Check(SceneManager.GetActiveScene().name=="学习大厅","Return to hall timed out");
             yield return FindRig();
-            Check(!TrainingSession.Current && hall.detailPage.activeSelf && HallRecords.Records.Last().status=="未完成（返回大厅）" && hall.detailText.text.Contains("病史、用药与过敏三项问询已完成并核实"),"Review lost the S07 record");
+            Check(!TrainingSession.Current && hall.detailPage.activeSelf && HallRecords.Records.Last().status=="未完成（返回大厅）" && hall.detailText.text.Contains("手术说明、模拟同意记录与患者意愿均已核实"),"Review lost the S08 record");
             Capture("op-review",true); Pass(stage);
+            yield return CheckConsentRefusal();
             FinishTests();
             yield break;
         }
