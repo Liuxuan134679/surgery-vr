@@ -210,8 +210,12 @@ namespace ShuQi.VR
                     break;
 
                 case ConsentPage.Refused:
-                case ConsentPage.Finished:
                     intake.rig.ReturnToHall();
+                    break;
+
+                case ConsentPage.Finished:
+                    if(option==1) { intake.rig.ReturnToHall(); return; }
+                    BeginSiteMark();
                     break;
             }
         }
@@ -318,8 +322,8 @@ namespace ShuQi.VR
 
                 case ConsentPage.Finished:
                     intake.Content("说明手术与知情同意完成",
-                        ConsentStatus()+"\n下一步    S09  检查病灶并确认部位标记（待接入）",
-                        "当前病例仍未完成。返回大厅可查看本轮 S05–S08 记录。","返回大厅复盘");
+                        ConsentStatus()+"\n下一步    S09  检查病灶并确认部位标记",
+                        "可继续检查病灶与体表标记，或返回大厅查看本轮记录（病例仍未完成）。","继续 S09 部位标记","返回大厅复盘");
                     break;
             }
         }

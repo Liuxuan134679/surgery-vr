@@ -594,7 +594,21 @@ namespace ShuQi.Editor
                         Require(intakeObj,"ProcedureIntake missing");
                         var intake=intakeObj.GetComponent<ProcedureIntake>();
                         Require(intake && intake.rig && intake.panel && intake.band && intake.wristButton && intake.actions!=null && intake.actions.Length>=3,"ProcedureIntake references incomplete");
-                        if(intake.preop) Require(intake.preop.cards!=null && intake.preop.cards.Length>=3,"PreopCheck requires at least 3 S07 history cards");
+                        if(intake.preop)
+                        {
+                            Require(intake.preop.cards!=null && intake.preop.cards.Length>=3,"PreopCheck requires at least 3 S07 history cards");
+                            if(intake.preop.patientReferenceRoot)
+                            {
+                                var p=intake.preop;
+                                Require(Vector3.Distance(p.patientReferenceRoot.lossyScale,Vector3.one)<.001f && p.operationSiteRoot && Vector3.Distance(p.operationSiteRoot.lossyScale,Vector3.one)<.001f,"Patient reference/site root is non-uniformly scaled");
+                                Require(intake.band.IsChildOf(p.patientReferenceRoot),"PatientWristband does not share PatientReferenceRoot");
+                                Require(p.incisionAnchor && p.lipomaAnchor && p.closureAnchor && p.dressingAnchor
+                                    && p.incisionAnchor.IsChildOf(p.operationSiteRoot) && p.lipomaAnchor.IsChildOf(p.operationSiteRoot)
+                                    && Vector3.Distance(p.incisionAnchor.localPosition,p.closureAnchor.localPosition)>.005f,"Operation state anchors not calibrated under OperationSiteRoot");
+                                Require(p.markerPen && p.markerPen.penTip && p.markerPen.GetComponent<Rigidbody>() && p.markerPen.GetComponent<Grabbable>(),"TeachingMarkerPen setup incomplete");
+                                Require(p.inkTrail && !p.inkTrail.useWorldSpace && p.inkTrail.transform.IsChildOf(p.operationSiteRoot),"Surface ink trail is not bound to OperationSiteRoot local space");
+                            }
+                        }
                     }
                     foreach(var root in scene.GetRootGameObjects()) foreach(var t in root.GetComponentsInChildren<Transform>(true)) Require(GameObjectUtility.GetMonoBehavioursWithMissingScriptCount(t.gameObject)==0,"Missing script "+t.name);
                     reports.Add("PASS "+name+" shared UI, hand models, no distance grab, no missing scripts");

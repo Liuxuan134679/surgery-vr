@@ -118,9 +118,9 @@ public sealed class HallRuntimeCheck : MonoBehaviour
         Check(rig,"Rig UI missing");
         // In batch mode AutoHand's WaitForEndOfFrame never seeds the first head collision pose.
         // The procedure room does this in its own entry sequence.
-        if(Application.isBatchMode && hall)
+        if(Application.isBatchMode)
         {
-            rig.player.SetPosition(rig.player.transform.position,rig.player.headCamera.transform.rotation);
+            if(hall) rig.player.SetPosition(rig.player.transform.position,rig.player.headCamera.transform.rotation);
             // Animated approach also waits for end-of-frame. Keep real grip and release inputs.
             rig.player.handLeft.grabType=rig.player.handRight.grabType=GrabType.InstantGrab;
         }
@@ -701,13 +701,145 @@ public sealed class HallRuntimeCheck : MonoBehaviour
         Check(pre.consentWillingnessConfirmed,"Willingness not recorded");
         yield return PressButton(Action(ui,"完成同意确认"));
         Expect(PreopCheck.ConsentPage.Finished);
-        Check(ActionLabels(ui).SequenceEqual(new[]{"返回大厅复盘"}),"S08 result offered extra actions");
+        Check(ActionLabels(ui).SequenceEqual(new[]{"继续 S09 部位标记","返回大厅复盘"}),"S08 result must offer continue S09 and return: "+string.Join(",",ActionLabels(ui)));
         Capture("op-s08-done",true);
         var archive=JsonUtility.FromJson<TrainingArchive>(File.ReadAllText(Path.Combine(HallRecords.SaveDirectory,"sessions.json")));
         var saved=archive.records.Single(r=>r.id==id);
         Check(saved.status=="进行中" && saved.events.Count(e=>e.step=="S07" && e.kind=="完成")==1 && saved.events.Count(e=>e.step=="S08" && e.kind=="完成")==1
             && saved.events.Count(e=>e.step=="S08" && e.kind=="流程")==1 && !saved.events.Any(e=>e.step=="S09" || e.step=="S59"),"Incorrect S08 checkpoint on disk");
         File.AppendAllText(Work+"/intake.txt","\n--- S08\n"+string.Join("\n",saved.events.Where(e=>e.step=="S08").Select(e=>e.step+" "+e.kind+" "+e.message)));
+        Pass(stage);
+    }
+    IEnumerator MovePenTip(SkinMarkerPen pen,Vector3 worldTarget,Quaternion worldRotation)
+    {
+        var controller=rig.rightController;
+        for(int i=0;i<4;i++)
+        {
+            var change=worldRotation*Quaternion.Inverse(pen.transform.rotation);
+            Pose(false,worldTarget+change*(controller.position-pen.penTip.position),change*controller.rotation);
+            yield return new WaitForSeconds(i==0?.24f:.10f);
+            if(Vector3.Distance(pen.penTip.position,worldTarget)<.006f && Quaternion.Angle(pen.transform.rotation,worldRotation)<6f) break;
+        }
+    }
+    IEnumerator CheckSiteMarking()
+    {
+        var ui=FindObjectOfType<ProcedureIntake>();
+        var pre=ui.preop;
+        var record=TrainingSession.Current.Record;
+        var id=record.id;
+        void Tap(string label)=>Action(ui,label).onClick.Invoke();
+        int Count(string step,string kind)=>record.events.Count(e=>e.step==step && e.kind==kind);
+        void Expect(PreopCheck.SiteMarkPage p)=>Check(ui.Current==ProcedureIntake.Page.Handoff && pre.CurrentStage==PreopCheck.Stage.S09 && pre.CurrentSiteMark==p,"Expected S09 "+p+" got "+ui.Current+"/"+pre.CurrentStage+"/"+pre.CurrentSiteMark+" "+ui.note.text);
+
+        stage="S09 unified patient coordinate frame, calibrated anchors and explicit continue";
+        yield return new WaitForSeconds(.4f);
+        Check(pre.CurrentStage==PreopCheck.Stage.S08 && pre.CurrentConsent==PreopCheck.ConsentPage.Finished && !record.events.Any(e=>e.step=="S09"),"S09 auto-started");
+        float elapsed=record.elapsedSeconds; record.elapsedSeconds=-20; int prior=record.events.Count;
+        Tap("继续 S09");
+        Check(pre.CurrentStage==PreopCheck.Stage.S08 && record.events.Count==prior && ui.note.text.Contains("保存失败"),"Failed save entered S09");
+        record.elapsedSeconds=elapsed;
+        yield return PressButton(Action(ui,"继续 S09"));
+        Expect(PreopCheck.SiteMarkPage.Region);
+        Check(Count("S09","流程")==1 && Count("S09","完成")==0 && ui.stageLabel.text.StartsWith("S09"),"Bad S09 entry record");
+        var pRoot=pre.patientReferenceRoot; var sRoot=pre.operationSiteRoot;
+        Check(pRoot && sRoot && Vector3.Distance(pRoot.lossyScale,Vector3.one)<.001f && Vector3.Distance(sRoot.lossyScale,Vector3.one)<.001f,"Patient or site root non-uniformly scaled");
+        Check(ui.band.IsChildOf(pRoot) && pre.backPatch.IsChildOf(sRoot) && pre.inkTrail && !pre.inkTrail.useWorldSpace,"Wristband, patch or ink trail not unified under PatientReferenceRoot");
+        Check(pre.incisionAnchor.IsChildOf(sRoot) && pre.lipomaAnchor.IsChildOf(sRoot) && pre.closureAnchor.IsChildOf(sRoot) && pre.dressingAnchor.IsChildOf(sRoot)
+            && Vector3.Distance(pre.incisionAnchor.localPosition,pre.closureAnchor.localPosition)>.005f,"State anchors not calibrated");
+        Capture("op-s09-region",true); Pass(stage);
+
+        stage="S09 wrong site rejected, wrong-zone touch rejected and empty-hand palpation";
+        Tap("腰背部下方区域"); Expect(PreopCheck.SiteMarkPage.Region);
+        Check(Count("S09","错误")==1 && !pre.siteRegionConfirmed,"Wrong site region passed");
+        yield return PressButton(Action(ui,"上背部浅表包块区"));
+        Expect(PreopCheck.SiteMarkPage.Palpate);
+        // Move right empty hand to a wrong lower-back zone (~20 cm away from the upper-back lesion).
+        Vector3 handToPalm=rig.rightController.position-rig.player.handRight.palmTransform.position;
+        Vector3 wrongTouch=sRoot.TransformPoint(new Vector3(0f,.022f,-.20f))+handToPalm;
+        Pose(false,wrongTouch,Quaternion.LookRotation(sRoot.forward,sRoot.up));
+        yield return new WaitForSeconds(.45f);
+        Check(!pre.lesionPalpated && PreopCheck.SiteMarkPage.Palpate==pre.CurrentSiteMark && Count("S09","提示")>=1,"Wrong-zone palpation passed or gave no hint");
+        Capture("op-s09-palpate",true);
+        // Move right empty hand onto LipomaStateAnchor to complete palpation.
+        handToPalm=rig.rightController.position-rig.player.handRight.palmTransform.position;
+        Vector3 lesionTouch=pre.lipomaAnchor.position+sRoot.up*.018f+handToPalm;
+        Pose(false,lesionTouch,Quaternion.LookRotation(sRoot.forward,sRoot.up));
+        float waitUntil=Time.realtimeSinceStartup+2.2f;
+        while(!pre.lesionPalpated && Time.realtimeSinceStartup<waitUntil) yield return null;
+        Check(pre.lesionPalpated,"Physical empty-hand palpation did not detect upper-back lesion");
+        Expect(PreopCheck.SiteMarkPage.Draw);
+        Pass(stage);
+
+        stage="S09 marker pen grab, air-wave and wrong-zone stroke rejected";
+        Tap("确认部位标记完成"); Expect(PreopCheck.SiteMarkPage.Draw);
+        Check(!pre.SiteMarkCompleted && pre.CoveredCount==0,"Incomplete mark allowed completion");
+        var pen=pre.markerPen;
+        Check(pen && pen.penTip,"TeachingMarkerPen missing");
+        // Lift the empty hand away from the patient's back mesh into clear air above the marker stand before grabbing.
+        var camEye=rig.player.headCamera.transform;
+        Pose(false,camEye.position+camEye.rotation*new Vector3(.22f,-.32f,.34f),camEye.rotation);
+        yield return new WaitForSeconds(.3f);
+        yield return GrabObject(pen.Grab,false);
+        Quaternion penDown=Quaternion.LookRotation(-sRoot.up,sRoot.forward);
+        // Air-wave 6 cm above the lesion surface across the entire template: must add 0 points and 0 checkpoints.
+        foreach(float z in new[]{-.024f,0f,.024f})
+            yield return MovePenTip(pen,sRoot.TransformPoint(new Vector3(0f,pre.SurfaceHeight(0f,z)+.060f,z)),penDown);
+        Check(pre.CoveredCount==0 && pre.InkPointCount==0,"Air-waving marker pen produced surface strokes");
+        // Wrong-zone contact on skin outside the lesion corridor: must add 0 points and record an error.
+        int errorsBefore=Count("S09","错误");
+        yield return MovePenTip(pen,sRoot.TransformPoint(new Vector3(.065f,pre.SurfaceHeight(.065f,.065f)+.005f,.065f)),penDown);
+        yield return new WaitForSeconds(.15f);
+        Check(pre.CoveredCount==0 && pre.InkPointCount==0 && Count("S09","错误")>errorsBefore,"Wrong-zone pen stroke was accepted");
+        Capture("op-s09-wrongzone",true);
+        Pass(stage);
+
+        stage="S09 5-point surface stroke, release guard and zero-drift under posture/bed movement";
+        for(int step=0;step<=8;step++)
+        {
+            float z=Mathf.Lerp(-.024f,.024f,step/8f);
+            Vector3 target=sRoot.TransformPoint(new Vector3(0f,pre.SurfaceHeight(0f,z)+.005f,z));
+            yield return MovePenTip(pen,target,penDown);
+        }
+        Check(pre.CoveredCount==5 && pre.markCompleted && pre.InkPointCount>=5,"Valid template sweep did not complete 5/5 checkpoints: covered="+pre.CoveredCount+" pts="+pre.InkPointCount);
+        Capture("op-s09-drawing",true);
+        // Still holding the pen: completion must be blocked until released.
+        Tap("确认部位标记完成"); Expect(PreopCheck.SiteMarkPage.Draw);
+        Check(!pre.SiteMarkCompleted && ui.note.text.Contains("放回"),"Completion allowed while still holding marker pen");
+        Grip(false,false); yield return new WaitForSeconds(.22f);
+        Check(!pen.IsHeld,"Marker pen did not release");
+        pen.ReturnToStand();
+        // Return right hand to comfortable bedside UI aiming region.
+        var eye=rig.player.headCamera.transform;
+        Pose(false,eye.position+eye.rotation*new Vector3(.2f,-.25f,.4f),eye.rotation);
+        yield return new WaitForSeconds(.2f);
+
+        // Simulate S10 posture tilt + S11 bed height elevation on PatientReferenceRoot and verify zero mark/wristband drift.
+        Vector3 midLocal=pre.inkTrail.GetPosition(pre.inkTrail.positionCount/2);
+        Vector3 origPos=pRoot.position; Quaternion origRot=pRoot.rotation;
+        float distToLesionBefore=Vector3.Distance(sRoot.TransformPoint(midLocal),pre.lesionDome.position);
+        float bandDistBefore=Vector3.Distance(ui.band.position,pre.lesionDome.position);
+        pRoot.SetPositionAndRotation(origPos+new Vector3(0f,.12f,0f),origRot*Quaternion.Euler(4f,-6f,3f));
+        Physics.SyncTransforms();
+        float distToLesionAfter=Vector3.Distance(sRoot.TransformPoint(pre.inkTrail.GetPosition(pre.inkTrail.positionCount/2)),pre.lesionDome.position);
+        float bandDistAfter=Vector3.Distance(ui.band.position,pre.lesionDome.position);
+        pRoot.SetPositionAndRotation(origPos,origRot);
+        Physics.SyncTransforms();
+        Check(Mathf.Abs(distToLesionAfter-distToLesionBefore)<.0001f && Mathf.Abs(bandDistAfter-bandDistBefore)<.0001f,
+            "Surface mark or wristband drifted when moving/rotating patient: markDelta="+Mathf.Abs(distToLesionAfter-distToLesionBefore)+" bandDelta="+Mathf.Abs(bandDistAfter-bandDistBefore));
+
+        elapsed=record.elapsedSeconds; record.elapsedSeconds=-20; prior=record.events.Count;
+        Tap("确认部位标记完成"); Expect(PreopCheck.SiteMarkPage.Draw);
+        Check(record.events.Count==prior && !pre.SiteMarkCompleted && ui.note.text.Contains("保存失败"),"Failed S09 save advanced completion");
+        record.elapsedSeconds=elapsed;
+        yield return PressButton(Action(ui,"确认部位标记完成"));
+        Expect(PreopCheck.SiteMarkPage.Finished);
+        Check(pre.SiteMarkCompleted && pre.inkTrail.positionCount>=5 && ActionLabels(ui).SequenceEqual(new[]{"返回大厅复盘"}),"S09 finished state invalid");
+        Capture("op-s09-done",true);
+        var archive=JsonUtility.FromJson<TrainingArchive>(File.ReadAllText(Path.Combine(HallRecords.SaveDirectory,"sessions.json")));
+        var saved=archive.records.Single(r=>r.id==id);
+        Check(saved.status=="进行中" && saved.events.Count(e=>e.step=="S09" && e.kind=="完成")==1
+            && saved.events.Count(e=>e.step=="S09" && e.kind=="流程")==1 && !saved.events.Any(e=>e.step=="S10" || e.step=="S59"),"Incorrect S09 checkpoint on disk");
+        File.AppendAllText(Work+"/intake.txt","\n--- S09\n"+string.Join("\n",saved.events.Where(e=>e.step=="S09").Select(e=>e.step+" "+e.kind+" "+e.message)));
         Pass(stage);
     }
     IEnumerator CheckConsentRefusal()
@@ -793,13 +925,14 @@ public sealed class HallRuntimeCheck : MonoBehaviour
             yield return CheckIntake();
             yield return CheckHistory();
             yield return CheckConsent();
-            stage="S08 return to hall with unfinished status";
+            yield return CheckSiteMarking();
+            stage="S09 return to hall with unfinished status";
             Action(FindObjectOfType<ProcedureIntake>(),"返回大厅复盘").onClick.Invoke();
             deadline=Time.realtimeSinceStartup+12f;
             while(SceneManager.GetActiveScene().name!="学习大厅" && Time.realtimeSinceStartup<deadline) yield return null;
             Check(SceneManager.GetActiveScene().name=="学习大厅","Return to hall timed out");
             yield return FindRig();
-            Check(!TrainingSession.Current && hall.detailPage.activeSelf && HallRecords.Records.Last().status=="未完成（返回大厅）" && hall.detailText.text.Contains("手术说明、模拟同意记录与患者意愿均已核实"),"Review lost the S08 record");
+            Check(!TrainingSession.Current && hall.detailPage.activeSelf && HallRecords.Records.Last().status=="未完成（返回大厅）" && hall.detailText.text.Contains("已核对病灶范围并完成上背部体表部位与切口标记"),"Review lost the S09 record");
             Capture("op-review",true); Pass(stage);
             yield return CheckConsentRefusal();
             FinishTests();

@@ -86,7 +86,23 @@ namespace ShuQi.Editor
             }
         }
 
-        [MenuItem("ShuQi/Procedure Room/Configure Preop Check (S07-S08)")]
+        static Material EnsureRoomMaterial(string name,Color color,bool unlit=false)
+        {
+            const string dir="Assets/_Project/art/ProcedureRoom/Materials";
+            string path=dir+"/"+name+".mat";
+            var m=AssetDatabase.LoadAssetAtPath<Material>(path);
+            if(!m)
+            {
+                m=new Material(Shader.Find(unlit?"Universal Render Pipeline/Unlit":"Universal Render Pipeline/Lit"));
+                AssetDatabase.CreateAsset(m,path);
+            }
+            if(m.HasProperty("_BaseColor")) m.SetColor("_BaseColor",color);
+            m.color=color;
+            EditorUtility.SetDirty(m);
+            return m;
+        }
+
+        [MenuItem("ShuQi/Procedure Room/Configure Preop Check (S07-S09)")]
         public static void InstallPreop()
         {
             if(EditorApplication.isPlayingOrWillChangePlaymode) throw new InvalidOperationException("Exit Play Mode before configuring S07");
@@ -137,14 +153,23 @@ namespace ShuQi.Editor
                     intake.preop=preop;
                     changed=true;
                 }
-                if(changed)
+                preop.intake=intake;
+                var violet=EnsureRoomMaterial("MarkerViolet",new Color(.42f,.24f,.88f),true);
+                var guide=EnsureRoomMaterial("MarkerGuide",new Color(.28f,.92f,.82f),true);
+                var metal=EnsureRoomMaterial("Metal",new Color(.48f,.56f,.58f));
+                var white=EnsureRoomMaterial("White",new Color(.94f,.97f,.96f));
+                bool hadSite=preop.patientReferenceRoot && preop.operationSiteRoot && preop.markerPen && preop.inkTrail;
+                preop.EnsureSiteRig(violet,guide,metal,white);
+                if(!hadSite) changed=true;
+                AssetDatabase.SaveAssets();
+                if(changed || scene.isDirty)
                 {
                     EditorUtility.SetDirty(intake);
                     EditorUtility.SetDirty(preop);
                     EditorSceneManager.MarkSceneDirty(scene);
-                    if(!EditorSceneManager.SaveScene(scene)) throw new Exception("Could not save S07 PreopCheck");
+                    if(!EditorSceneManager.SaveScene(scene)) throw new Exception("Could not save PreopCheck");
                 }
-                Debug.Log("PREOP S07-S08 READY / cards="+(preop.cards!=null?preop.cards.Length:0)+" / actions="+(intake.actions!=null?intake.actions.Length:0)+" / board="+(preop.bedsideBoard!=null));
+                Debug.Log("PREOP S07-S09 READY / cards="+(preop.cards!=null?preop.cards.Length:0)+" / actions="+(intake.actions!=null?intake.actions.Length:0)+" / pen="+(preop.markerPen!=null)+" / ref="+(preop.patientReferenceRoot!=null));
             }
             finally
             {
