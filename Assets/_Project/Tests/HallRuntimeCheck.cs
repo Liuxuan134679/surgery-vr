@@ -40,7 +40,7 @@ public sealed class HallRuntimeCheck : MonoBehaviour
     void Awake() { startedTime=Time.realtimeSinceStartup; DontDestroyOnLoad(gameObject); Directory.CreateDirectory(Work); File.WriteAllText(Work+"/runtime-progress.txt",""); File.WriteAllText(Work+"/runtime-errors.txt",""); File.WriteAllText(Work+"/runtime-result.txt","RUNNING"); Application.logMessageReceived+=OnLog; }
     void Update()
     {
-        if(!finished && Time.realtimeSinceStartup-startedTime>350)
+        if(!finished && Time.realtimeSinceStartup-startedTime>500)
         {
             File.WriteAllText(Work+"/runtime-result.txt","FAIL timeout at "+stage);
             if(File.Exists(Marker)) File.Delete(Marker);
@@ -1758,6 +1758,222 @@ public sealed class HallRuntimeCheck : MonoBehaviour
         Pass(stage);
     }
 
+    IEnumerator CheckExcision()
+    {
+        var ui=FindObjectOfType<ProcedureIntake>();
+        var p=ui.preop;
+        var cfg=ui.excision;
+        var site=p.operationSiteRoot;
+        var record=TrainingSession.Current.Record;
+        void Tap(string label)=>Action(ui,label).onClick.Invoke();
+        void Expect(PreopCheck.Stage step)=>Check(p.CurrentStage==step && !ui.Busy,
+            "Expected "+step+" got "+p.CurrentStage+" "+ui.heading.text+" "+ui.note.text+" "+ui.description.text);
+        void Verify(bool condition,string message)=>Check(condition,message+" "+p.CurrentStage+" "+ui.heading.text+" "+ui.note.text+" "+ui.description.text);
+        Quaternion normal=site.rotation*Quaternion.Euler(0,0,90);
+        IEnumerator MovePoint(Vector3 dest,bool tray=false)
+        {
+            var item=p.ActiveTool;
+            bool jaw=item==p.Forceps, knife=item==p.Handle, rinse=p.CurrentStage==PreopCheck.Stage.S38;
+            var local=knife?new Vector3(-.085f,0,0):jaw?new Vector3(-.104f,0,0):new Vector3(0,rinse?-.074f:-.028f,0);
+            var rot=jaw || knife?(tray?Quaternion.Euler(0,0,90):normal):site.rotation;
+            yield return MoveHeld(item,dest-rot*local,rot);
+            Log("S5 "+p.CurrentStage+" target "+dest.ToString("F4")+" actual "+
+                (knife?p.EdgeTip:jaw?p.ForcepsTip:p.DressingTip).ToString("F4")+" "+ui.heading.text+" "+ui.note.text);
+        }
+        IEnumerator Home()
+        {
+            var tool=p.ActiveTool;
+            yield return MoveHeld(tool,p.FieldTray+Vector3.up*.094f,Quaternion.identity);
+            yield return Drop(tool);
+        }
+        IEnumerator Touch(bool tray=false)
+        {
+            int before=p.Contacts;
+            yield return MovePoint(p.ContactPoint,tray);
+            Verify(p.Contacts==before+1,"Expected one contact at "+before);
+        }
+        IEnumerator Regrip()
+        {
+            yield return GripPrep(p.ActiveTool);
+            yield return MoveHeld(p.ActiveTool,p.FieldTray+Vector3.up*.27f,Quaternion.identity);
+        }
+        IEnumerator Snap()
+        {
+            yield return GripPrep(p.Blade);
+            yield return MoveHeld(p.Blade,p.BladeSocket.transform.position+Vector3.up*.12f,Quaternion.identity);
+            yield return MoveHeld(p.Blade,p.BladeSocket.transform.position,Quaternion.identity);
+            Grip(false,false);yield return new WaitForSeconds(.35f);
+            Verify(p.LockedBlade && !p.Blade.IsHeld() && !p.HandedOver,"AutoHand assembly missing");
+            Tap("核对组装");
+            Tap("请护士交接");
+            Verify(!p.HandedOver,"Tray skipped");
+            yield return GripPrep(p.Handle);
+            yield return MoveHeld(p.Handle,p.ExchangePoint+Vector3.up*.16f,Quaternion.identity);
+            yield return MoveHeld(p.Handle,p.ExchangePoint+Vector3.up*.045f,Quaternion.identity);
+            Verify(!p.HandedOver,"Held tool registered");
+            yield return Drop(p.Handle);
+            Tap("请护士交接");
+            yield return new WaitForSeconds(1.2f);
+            Verify(p.HandedOver && !p.Handle.IsHeld(),"No receipt");
+            Expect(PreopCheck.Stage.S27);
+            yield return Regrip();
+            Expect(PreopCheck.Stage.S28);
+        }
+
+        stage="S27 two IDs, dropped blade isolation, snap, tray, nurse receipt and regrip";
+        Check(!cfg.complexCase && !cfg.residual && !cfg.rinse && !cfg.persistentBleeding && !cfg.wrongSpecimenLabel,"Wrong default case");
+        float savedTime=record.elapsedSeconds;
+        record.elapsedSeconds=-10;
+        Tap("继续 S27"); Expect(PreopCheck.Stage.S26);
+        record.elapsedSeconds=savedTime;
+        Tap("继续 S27");
+        yield return new WaitForSeconds(1.25f);
+        Expect(PreopCheck.Stage.S27);
+        Tap("核对组装");
+        var priorBlade=p.Blade.name;
+        Capture("op-s27-cart",true,lookAt:p.Handle.transform);
+        PreparationBench.Put(p.Blade,p.Blade.transform.position+Vector3.down*.37f,Quaternion.identity);
+        yield return new WaitForSeconds(.5f);
+        Verify(p.Stopped && !p.Blade.gameObject.activeSelf,"Drop not isolated");
+        Tap("护士补发");
+        yield return new WaitForSeconds(.5f);
+        Verify(p.Blade.name!=priorBlade && !p.LockedBlade,"Contaminated blade reused");
+        yield return Snap();
+        Pass(stage);
+
+        stage="S28 blade only, no air or skipped point, five contacts and parked tool";
+        yield return MovePoint(p.ContactPoint+site.up*.13f);
+        yield return MovePoint(site.TransformPoint(0,.012f,.022f));
+        Verify(p.Contacts==0,"Jump or air contact credited");
+        yield return MovePoint(site.TransformPoint(0,.15f,.022f));
+        yield return MovePoint(site.TransformPoint(0,.15f,-.022f));
+        yield return Touch();
+        yield return Home();
+        PreparationBench.Put(p.Handle,p.FieldTray+Vector3.down*.34f,Quaternion.identity);
+        yield return new WaitForSeconds(.45f);
+        Verify(p.Stopped,"No X06 on used tool");
+        Tap("护士补发");yield return new WaitForSeconds(1.25f);
+        Expect(PreopCheck.Stage.S27);
+        Verify(!p.HandedOver && !p.LockedBlade,"Replacement still armed");
+        yield return Snap();
+        Verify(p.Contacts==1,"Blade replacement lost prior contacts");
+        for(int i=1;i<5;i++) yield return Touch();
+        yield return Home();
+        Capture("op-s28",true,focus:site);
+        Tap("确认本步");Expect(PreopCheck.Stage.S29);Pass(stage);
+
+        stage="S29 clear view alone insufficient, gauze contact and return";
+        Tap("复查并交回"); Expect(PreopCheck.Stage.S29);
+        yield return Regrip();
+        yield return MovePoint(site.TransformPoint(0,.024f,-.02f));
+        Verify(!p.Obscured && p.Bleeding,"Clearing view incorrectly controlled source");
+        yield return MovePoint(p.ContactPoint);
+        Verify(!p.Bleeding,"Active source");
+        yield return Home();Tap("复查并交回");Expect(PreopCheck.Stage.S30);Pass(stage);
+
+        stage="S30 single-handed exposure and preserved S09 history";
+        yield return Regrip();yield return Touch();yield return Home();
+        Tap("确认本步"); Expect(PreopCheck.Stage.S31);
+        var specimen=p.Specimen;
+        string id=p.SpecimenId;
+        Verify(specimen.gameObject.activeInHierarchy && p.InkPointCount>=5,"Missing exposed stage");
+        Capture("op-s30-exposed",true,focus:site);Pass(stage);
+
+        stage="S31 normal tissue rejected, X07 protection and unassisted identification";
+        cfg.guides=false;
+        yield return Regrip();
+        yield return MovePoint(site.TransformPoint(0,.016f,-.048f));
+        Verify(p.Contacts==0,"Normal tissue accepted");
+        yield return MovePoint(p.ProtectedPoint+site.up*.12f);
+        yield return MovePoint(p.ProtectedPoint+site.up*.003f);
+        Verify(p.Stopped && p.Contacts==0,"No protection");
+        yield return Home();Tap("求助复核");
+        yield return Regrip();yield return Touch();yield return Touch();
+        cfg.guides=true;
+        yield return Home();Tap("确认本步");Expect(PreopCheck.Stage.S32);Pass(stage);
+
+        stage="S32 no air separation, three individual attachments";
+        yield return Regrip();
+        yield return MovePoint(p.ContactPoint+site.up*.085f);
+        Verify(!p.Detached && p.Contacts==0,"Flying tool detached tissue");
+        for(int i=0;i<3;i++) yield return Touch();
+        yield return Home();Tap("确认本步");Expect(PreopCheck.Stage.S33);Pass(stage);
+        stage="S33 final attachment required before removal";
+        Tap("确认本步"); Verify(!p.Detached,"Premature removal");
+        yield return Regrip();yield return Touch();yield return Home();
+        Tap("确认本步");Expect(PreopCheck.Stage.S34);Verify(p.Detached,"Still attached");Pass(stage);
+
+        stage="S34 trigger-armed retrieval, same specimen in E tray";
+        yield return Regrip();Trigger(true);yield return new WaitForSeconds(.17f);
+        yield return MovePoint(p.ContactPoint);
+        Verify(!specimen.IsChildOf(p.Forceps.transform),"Pre-closed forceps acquired sample");
+        Trigger(false);yield return new WaitForSeconds(.18f);Trigger(true);yield return new WaitForSeconds(.24f);
+        Verify(specimen.IsChildOf(p.Forceps.transform),"Failed to pinch specimen");
+        yield return MovePoint(p.FieldTray+Vector3.up*.20f,true);
+        Trigger(false);yield return new WaitForSeconds(.18f);
+        Verify(p.Stopped && !p.InDish,"Sample released outside tray");
+        yield return Home();Tap("求助复核");
+        Verify(!p.InDish && specimen==p.Specimen && specimen.gameObject.activeInHierarchy,"Recovery duplicated sample");
+        yield return Regrip();yield return MovePoint(p.ContactPoint,true);
+        Trigger(true);yield return new WaitForSeconds(.24f);
+        Verify(specimen.IsChildOf(p.Forceps.transform),"Failed to retrieve recovered specimen");
+        yield return MovePoint(p.ExchangePoint+Vector3.up*.03f,true);
+        Verify(!p.InDish,"No release yet");
+        Trigger(false);yield return new WaitForSeconds(.24f);
+        Verify(p.InDish && specimen==p.Specimen && specimen.name==id,"Lost specimen ID");
+        yield return Home();Tap("确认本步");Expect(PreopCheck.Stage.S35);Pass(stage);
+
+        stage="S35 residual review, sample and base checked separately";
+        cfg.residual=true;yield return null;yield return null;
+        Verify(p.Stopped,"Residual overlooked");Tap("求助复核");
+        yield return Regrip();yield return Touch(true);yield return Touch();yield return Home();
+        Tap("确认本步");Expect(PreopCheck.Stage.S36);Pass(stage);
+
+        stage="S36 packaging, X09 lock and new readback, persistence failure";
+        Tap("读回身份");cfg.wrongSpecimenLabel=true;yield return null;yield return null;
+        Verify(p.SpecimenMismatch && !p.SentForReview,"Mismatched label allowed");
+        Capture("op-s36-check",true);
+        Tap("护士复核标签");Tap("读回身份");Tap("读回部位");Tap("读回标本名称");Tap("读回送检单");
+        savedTime=record.elapsedSeconds;record.elapsedSeconds=-10;
+        Tap("确认送检");Verify(!p.SentForReview,"Failed save permitted dispatch");record.elapsedSeconds=savedTime;
+        Tap("确认送检"); Expect(PreopCheck.Stage.S37);
+        Verify(p.SentForReview && specimen==p.Specimen && specimen.name==id && specimen.parent.name.Contains("SpecimenContainer"),"Packaging mismatch");
+        Pass(stage);
+
+        stage="S37 remaining active point blocks preparation";
+        yield return Regrip();
+        yield return MovePoint(p.ContactPoint);
+        Verify(p.Bleeding && p.Contacts==1,"Single point allowed closure");
+        yield return MovePoint(p.ContactPoint);
+        yield return MovePoint(p.ContactPoint);
+        Verify(!p.Bleeding && !p.Obscured,"Source or coverage left");
+        yield return Home();Tap("复查并交回");Expect(PreopCheck.Stage.S38);Pass(stage);
+
+        stage="S38 case-specific assessment, no early S39 or score";
+        cfg.rinse=Environment.GetCommandLineArgs().Contains("-shuqiRinse");
+        Tap("检查创腔");
+        if(cfg.rinse)
+        {
+            Tap("确认评估");Verify(!p.S39Ready,"Optional branch skipped");
+            yield return Regrip();
+            yield return MovePoint(p.ContactPoint+site.up*.012f);
+            Verify(!p.Rinsed,"Rinse without trigger");
+            Trigger(true);yield return new WaitForSeconds(.55f);
+            Trigger(false);yield return new WaitForSeconds(.12f);
+            Verify(p.Rinsed,"Trigger did not activate");
+            yield return Home();
+        }
+        else Verify(!p.ActiveTool && !p.Rinsed && !p.S39Ready,"Default case incorrectly required a tool");
+        Tap("确认评估");Verify(p.S39Ready,"Missing handoff to S39");
+        Verify(record.events.Any(e=>e.step=="S38" && e.message.Contains(cfg.rinse?"冲洗及复查已完成":"冲洗不适用")),"Assessment record");
+        Capture("op-s38",true);
+        var saved=JsonUtility.FromJson<TrainingArchive>(File.ReadAllText(Path.Combine(HallRecords.SaveDirectory,"sessions.json"))).records.Single(r=>r.id==record.id);
+        for(int step=27;step<=38;step++) Check(saved.events.Count(e=>e.step=="S"+step && e.kind=="完成")==1,"Wrong completion count S"+step);
+        Check(!saved.events.Any(e=>e.step=="S39" || e.step=="S59") && saved.status=="进行中","Crossed batch boundary");
+        File.WriteAllLines(Work+"/excision.txt",saved.events.Where(e=>string.CompareOrdinal(e.step,"S27")>=0).Select(e=>e.step+" "+e.kind+" "+e.message));
+        Pass(stage);
+    }
+
     IEnumerator CheckConsentRefusal()
     {
         stage="S08 patient refusal safely stops progression, preserves reason and returns";
@@ -1847,7 +2063,8 @@ public sealed class HallRuntimeCheck : MonoBehaviour
             yield return CheckSignIn();
             yield return CheckPreparation();
             yield return CheckOperativeField();
-            stage="S26 return to hall with unfinished status";
+            yield return CheckExcision();
+            stage="S38 return to hall with unfinished status";
             Action(FindObjectOfType<ProcedureIntake>(),"返回大厅复盘").onClick.Invoke();
             deadline=Time.realtimeSinceStartup+12f;
             while(SceneManager.GetActiveScene().name!="学习大厅" && Time.realtimeSinceStartup<deadline) yield return null;
@@ -1855,7 +2072,7 @@ public sealed class HallRuntimeCheck : MonoBehaviour
             yield return FindRig();
             Check(!TrainingSession.Current && hall.detailPage.activeSelf && HallRecords.Records.Last().status=="未完成（返回大厅）"
                 && hall.detailText.text.Contains("已完成麻醉前首次团队核查（Sign In）") && hall.detailText.text.Contains("已比对 S07")
-                && hall.detailText.text.Contains("切开前团队暂停"),"Review lost the S12/S18/S26 record");
+                && hall.detailText.text.Contains("切开前团队暂停") && hall.detailText.text.Contains("创腔评估已确认"),"Review lost procedure steps");
             Capture("op-review",true); Pass(stage);
             yield return CheckConsentRefusal();
             FinishTests();

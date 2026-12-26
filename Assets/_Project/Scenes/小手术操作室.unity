@@ -1938,6 +1938,15 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   assessmentComplete: 1
   forcepsTrainingMesh: {fileID: 4300000, guid: 8c633670a4a8a7c4eafa4e1174a5342e, type: 2}
+  excisionStages: {fileID: 4229274060759330324, guid: f5fbe2576dda2d748ba80c1e67d80df6, type: 3}
+  contactRing: {fileID: -2432090755550338912, guid: 651dfda225bb48a448eb83eba0452cf6, type: 3}
+  excision:
+    rinse: 0
+    guides: 1
+    complexCase: 0
+    persistentBleeding: 0
+    residual: 0
+    wrongSpecimenLabel: 0
   patientName: "\u6797\u5B89"
   birthDate: 1988-06-12
   bandName: "\u6797\u5B89"

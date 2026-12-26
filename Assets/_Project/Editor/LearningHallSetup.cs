@@ -595,6 +595,9 @@ namespace ShuQi.Editor
                         var intake=intakeObj.GetComponent<ProcedureIntake>();
                         Require(intake && intake.forcepsTrainingMesh && intake.forcepsTrainingMesh.blendShapeCount>0,"S19 forceps jaws missing");
                         Require(intake.field!=null && intake.field.Valid,"Invalid S19–S26 teaching settings");
+                        Require(intake.excision!=null && intake.contactRing && PreopCheck.ValidStages(intake.excisionStages),"S27–S38 stage prefab incomplete");
+                        foreach(string id in new[]{"SM_OPR_Scalpel_Handle_01","SM_OPR_Scalpel_01","SpecimenContainer_PrimitivePlaceholder","SpecimenLid","SpecimenLabel_PrimitivePlaceholder"})
+                            Require(Find(scene,id),"Missing excision prop "+id);
                         foreach(string id in new[]{"SharpsSlot","SharpsLid","SharpsContainer_PrimitivePlaceholder","Syringe_PrimitivePlaceholder","Plunger","Needle"})
                             Require(Find(scene,id),"Missing operative prop "+id);
                         Require(intake && intake.rig && intake.panel && intake.band && intake.wristButton && intake.actions!=null && intake.actions.Length>=3,"ProcedureIntake references incomplete");

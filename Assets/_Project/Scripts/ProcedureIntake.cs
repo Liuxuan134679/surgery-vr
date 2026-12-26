@@ -21,6 +21,10 @@ namespace ShuQi.VR
         [Header("S19–S26 教学配置 · 待医学审核")]
         public Mesh forcepsTrainingMesh;
         public FieldScenario field=new FieldScenario();
+        [Header("S27–S38 单手示教 · 待医学审核")]
+        public GameObject excisionStages;
+        public Mesh contactRing;
+        public ExcisionScenario excision=new ExcisionScenario();
         [Header("手柄、站位与角色")]
         public HallRigUI rig;
         public Transform chartStand, bedsideStand, bedsidePanel, nurseHead, band;

@@ -71,7 +71,7 @@ namespace ShuQi.VR
         {
             if(!BothGloved) return;
             if(!ReadyToConfirm) { RevokeTimeOut(); ShowTimeOut(); return; }
-            if(TimeOutConfirmed) { intake.rig.ReturnToHall(); return; }
+            if(TimeOutConfirmed) { if(option==0) BeginExcision(); else intake.rig.ReturnToHall(); return; }
             if(option==3) { secondPage=!secondPage; ShowTimeOut(); return; }
             if(secondPage && option==2)
             {
@@ -111,7 +111,7 @@ namespace ShuQi.VR
             else if(!ReadyToConfirm)
                 intake.Content("准备条件已失效","请团队复核方案、无菌准备和患者反馈。\n恢复条件后须重新读回。","切开许可已撤回。","重新检查");
             else if(TimeOutConfirmed)
-                intake.Content("切开前核查已通过","护士    「五项均已核实。」\n下一步    S27 手术刀组装、核对与交接（待接入）\n本轮病例仍未完成。","模拟许可已记录，刀柄和刀片仍在器械台。","返回大厅复盘");
+                intake.Content("切开前核查已通过","护士    「五项均已核实。」\n下一步    S27 手术刀组装、核对与交接","空手前往器械台。","继续 S27","返回大厅复盘");
             else if(!secondPage)
                 intake.Content("Time Out    ·    共同读回",intake.patientName+"        "+intake.birthDate+"\n部位    "+intake.plannedSite+"\n术式    "+intake.plannedProcedure,
                     "放下器械，逐项与护士核对。",Tag(0),Tag(1),Tag(2),"后两项与提交");

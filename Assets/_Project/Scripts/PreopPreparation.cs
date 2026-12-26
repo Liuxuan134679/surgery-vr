@@ -82,14 +82,14 @@ namespace ShuQi.VR
         }
 
         // 仅在淡出成功、双手为空时交接站位。记录失败留在原页面。
-        void Travel(Stage next,Action arrived)
+        void Travel(Stage next,Action arrived,bool toCart=false)
         {
             if(movingPrep || intake.Busy) return;
             if(HandsHoldingAnything()) { intake.Notice("请先放下手中物品，再切换站位。",true); return; }
             Transform stand;
             Vector3 center;
             Quaternion rot;
-            if(next==Stage.S17)
+            if(next==Stage.S17 || toCart)
             {
                 countBench??=new PreparationBench(instrumentCartRoot,intake,prepMaterial);
                 stand=countBench.stand;
@@ -116,7 +116,8 @@ namespace ShuQi.VR
                     if(bedsideBoard) bedsideBoard.gameObject.SetActive(next==Stage.S12 || next>=Stage.S18);
                     if(preparationGuideBoard) preparationGuideBoard.gameObject.SetActive(next==Stage.S12);
                     arrived();
-                    if(InField) ShowField();
+                    if(InExcision) ShowExcision();
+                    else if(InField) ShowField();
                     else if(next!=Stage.S12) ShowPreparation();
                 });
                 movingPrep=false;
@@ -380,6 +381,12 @@ namespace ShuQi.VR
                 if(pair)
                 {
                     GlovesReady=true;
+                    if(InExcision)
+                    {
+                        gloveArea.gameObject.SetActive(false);
+                        ShowExcision();
+                        return;
+                    }
                     if(CurrentStage==Stage.S26)
                     {
                         gloveArea.gameObject.SetActive(false);
