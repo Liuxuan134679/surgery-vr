@@ -644,7 +644,8 @@ namespace ShuQi.VR
                     break;
 
                 case WorkspacePage.Finished:
-                    intake.rig.ReturnToHall();
+                    if(option==1) { intake.rig.ReturnToHall(); return; }
+                    BeginSignIn();
                     break;
             }
         }
@@ -685,8 +686,9 @@ namespace ShuQi.VR
                 "无影灯 已对焦  ·  床高 "+FormatCm(bedHeightOffset)+"  ·  可达与分区 已核实",
                 "下一步 S12 麻醉前核查 Sign In");
             intake.Content("照明与工作区调整完成",
-                "已对光          无影灯直射上背病灶（光路无遮挡、视野清晰）\n已调床          床高 "+FormatCm(bedHeightOffset)+"（患者、双支撑、盖布与标记同步）\n已核查          左右手可达器械台与交接盘，无菌与外围边界明确\n下一步          S12  麻醉前核查 Sign In（待接入）",
-                "当前病例仍未完成。返回大厅可查看本轮 S05–S11 记录。","返回大厅复盘");
+                "已对光          无影灯直射上背病灶（光路无遮挡、视野清晰）\n已调床          床高 "+FormatCm(bedHeightOffset)+"（患者、双支撑、盖布与标记同步）\n已核查          左右手可达器械台与交接盘，无菌与外围边界明确\n下一步          S12  麻醉前核查 Sign In（首次团队核查）",
+                "可继续首次团队核查 Sign In，或返回大厅查看本轮 S05–S11 记录（病例仍未完成）。",
+                "继续 S12 首次核查","返回大厅复盘");
         }
     }
 }

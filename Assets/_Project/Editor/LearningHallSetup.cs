@@ -618,6 +618,11 @@ namespace ShuQi.Editor
                                     if(p.lightHeadPivot)
                                     {
                                         Require(p.surgicalBed && p.lightHandle && p.surgicalSpotLight && p.instrumentReachTarget && p.handoffReachTarget,"S11 light handle, bed or reach targets incomplete");
+                                        if(p.preparationArea)
+                                        {
+                                            Require(p.preparationStand && p.preparedSupplyPack && p.preparationReadyBeacon
+                                                && !p.preparedSupplyPack.activeSelf && !p.preparationReadyBeacon.activeSelf,"S12 preparation area unlock rig invalid");
+                                        }
                                     }
                                 }
                             }

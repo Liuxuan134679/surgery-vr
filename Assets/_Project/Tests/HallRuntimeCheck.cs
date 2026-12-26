@@ -1125,13 +1125,177 @@ public sealed class HallRuntimeCheck : MonoBehaviour
         record.elapsedSeconds=elapsed;
         yield return PressButton(Action(ui,"无菌区外请护士配合"));
         Expect(PreopCheck.WorkspacePage.Finished);
-        Check(pre.WorkspaceCompleted && pre.zoneRuleConfirmed && ActionLabels(ui).SequenceEqual(new[]{"返回大厅复盘"}),"S11 finished state invalid");
+        Check(pre.WorkspaceCompleted && pre.zoneRuleConfirmed && ActionLabels(ui).SequenceEqual(new[]{"继续 S12 首次核查","返回大厅复盘"}),"S11 finished state invalid");
         Capture("op-s11-done",true);
         var archive=JsonUtility.FromJson<TrainingArchive>(File.ReadAllText(Path.Combine(HallRecords.SaveDirectory,"sessions.json")));
         var saved=archive.records.Single(r=>r.id==id);
         Check(saved.status=="进行中" && saved.events.Count(e=>e.step=="S11" && e.kind=="完成")==1
             && saved.events.Count(e=>e.step=="S11" && e.kind=="流程")==1 && !saved.events.Any(e=>e.step=="S12" || e.step=="S59"),"Incorrect S11 checkpoint on disk");
         File.AppendAllText(Work+"/intake.txt","\n--- S11\n"+string.Join("\n",saved.events.Where(e=>e.step=="S11").Select(e=>e.step+" "+e.kind+" "+e.message)));
+        Pass(stage);
+    }
+    IEnumerator CheckSignIn()
+    {
+        var ui=FindObjectOfType<ProcedureIntake>();
+        var pre=ui.preop;
+        var record=TrainingSession.Current.Record;
+        var id=record.id;
+        var eye=rig.player.headCamera.transform;
+        void Tap(string label)=>Action(ui,label).onClick.Invoke();
+        int Count(string step,string kind)=>record.events.Count(e=>e.step==step && e.kind==kind);
+        void Expect(PreopCheck.SignInPage p)=>Check(ui.Current==ProcedureIntake.Page.Handoff && pre.CurrentStage==PreopCheck.Stage.S12 && pre.CurrentSignIn==p,"Expected S12 "+p+" got "+ui.Current+"/"+pre.CurrentStage+"/"+pre.CurrentSignIn+" "+ui.note.text);
+
+        stage="S12 explicit continue, locked C_PreparationArea baseline, time-wait non-auto-pass and stop-hands guard";
+        yield return new WaitForSeconds(.35f);
+        Check(pre.CurrentStage==PreopCheck.Stage.S11 && pre.CurrentWorkspace==PreopCheck.WorkspacePage.Finished && !record.events.Any(e=>e.step=="S12"),"S12 auto-started");
+        Check(!pre.PreparationAreaUnlocked && pre.preparedSupplyPack && !pre.preparedSupplyPack.activeSelf
+            && pre.preparationReadyBeacon && !pre.preparationReadyBeacon.activeSelf,"C_PreparationArea was unlocked before S12 Sign In");
+
+        float elapsed=record.elapsedSeconds; record.elapsedSeconds=-20; int prior=record.events.Count;
+        Tap("继续 S12");
+        Check(pre.CurrentStage==PreopCheck.Stage.S11 && record.events.Count==prior && ui.note.text.Contains("保存失败"),"Failed save entered S12");
+        record.elapsedSeconds=elapsed;
+        yield return PressButton(Action(ui,"继续 S12"));
+        Expect(PreopCheck.SignInPage.Menu);
+        Check(Count("S12","流程")==1 && Count("S12","完成")==0 && ui.stageLabel.text.StartsWith("S12"),"Bad S12 entry record");
+        Capture("op-s12-initial",true);
+
+        // Waiting alone must never auto-confirm any Sign In item or unlock C_PreparationArea.
+        yield return new WaitForSeconds(.55f);
+        Check(pre.ConfirmedValidCount==0 && !pre.SignInCompleted && !pre.PreparationAreaUnlocked,"S12 progressed merely by waiting");
+
+        // Stop-hands guard: holding the bedside marker pen must block entering Sign In readback.
+        Pose(false,eye.position+eye.rotation*new Vector3(.22f,-.32f,.34f),eye.rotation);
+        yield return new WaitForSeconds(.25f);
+        yield return GrabObject(pre.markerPen.Grab,false);
+        Tap("读回：身份术式"); Expect(PreopCheck.SignInPage.Menu);
+        Check(ui.note.text.Contains("停手") && Count("S12","错误")>=1,"Holding an item did not block S12 Sign In readback");
+        Pose(false,pre.markerPen.home.position+new Vector3(0f,.14f,.06f),eye.rotation);
+        yield return new WaitForSeconds(.25f);
+        Grip(false,false); yield return new WaitForSeconds(.2f);
+        pre.markerPen.ReturnToStand();
+        Pose(false,eye.position+eye.rotation*new Vector3(.2f,-.25f,.4f),eye.rotation);
+        yield return new WaitForSeconds(.22f);
+        Pass(stage);
+
+        stage="S12 X01 conflict block & team correction, plus deliberate missing-item block";
+        // Inject X01 wristband birth date mismatch during S12.
+        ui.bandBirthDate="1999-01-01";
+        Tap("读回：身份术式"); Expect(PreopCheck.SignInPage.Item);
+        Check(ui.note.text.Contains("X01"),"X01 conflict was not flagged on S12 Item 0");
+        Tap("强行读回通过"); Expect(PreopCheck.SignInPage.Item);
+        Check(!pre.IsSignInItemValid(0),"Forced readback bypassed X01 conflict");
+        Tap("暂停并团队复核"); Expect(PreopCheck.SignInPage.ConflictStop);
+        Capture("op-s12-x01",true);
+        Tap("请求团队复核纠正"); Expect(PreopCheck.SignInPage.Item);
+        Check(ui.bandBirthDate==ui.birthDate && !pre.IsSignInItemValid(0),"Team X01 correction auto-confirmed item without operator readback");
+        Tap("向护士读回确认"); Expect(PreopCheck.SignInPage.Menu);
+        Check(pre.IsSignInItemValid(0) && ui.note.text.Contains("护士"),"Item 0 identity readback did not confirm");
+
+        // Confirm Item 1 (Site & Mark) and Item 2 (Consent), which auto-switches menu to Tab 1 (Items 4-5).
+        Tap("读回：部位标记"); Expect(PreopCheck.SignInPage.Item);
+        Tap("请求护士协查"); Expect(PreopCheck.SignInPage.Item);
+        Check(!pre.IsSignInItemValid(1),"Nurse assist bypassed operator readback");
+        Tap("向护士读回确认"); Expect(PreopCheck.SignInPage.Menu);
+        Tap("读回：知情同意"); Expect(PreopCheck.SignInPage.Item);
+        Tap("向护士读回确认"); Expect(PreopCheck.SignInPage.Menu);
+        Check(pre.signInTab==1 && pre.IsSignInItemValid(1) && pre.IsSignInItemValid(2),"S12 did not advance to Tab 1 after first 3 items");
+
+        // Deliberately skip Item 3 (Allergy & Medication) and confirm ONLY Item 4 (Readiness & Emergency).
+        Tap("读回：准备应急"); Expect(PreopCheck.SignInPage.Item);
+        Check(ui.description.text.Contains("不机械照搬全麻"),"Local-anesthesia adapted Sign In scope missing");
+        Tap("向护士读回确认"); Expect(PreopCheck.SignInPage.Menu);
+        Check(pre.ConfirmedValidCount==4 && !pre.IsSignInItemValid(3),"Expected 4/5 items confirmed with Item 3 omitted");
+
+        Tap("完成首次核查"); Expect(PreopCheck.SignInPage.Menu);
+        Check(!pre.SignInCompleted && !pre.PreparationAreaUnlocked && ui.note.text.Contains("过敏、用药与既往反应"),
+            "Deliberately omitting 1 Sign In item did not report exact missing item: "+ui.note.text);
+        Capture("op-s12-missing",true);
+        Pass(stage);
+
+        stage="S12 prerequisite revocation invalidates confirmation, and X13 abnormal discomfort pauses main line";
+        // Revoke S11 surgical light prerequisite after Item 4 was already confirmed!
+        Check(pre.IsSignInItemValid(4),"Item 4 should be confirmed before revocation");
+        pre.lightPowerOn=false;
+        yield return null;
+        Check(!pre.signInConfirmed[4] && !pre.IsSignInItemValid(4) && pre.IsSignInItemValid(0) && pre.IsSignInItemValid(1) && pre.IsSignInItemValid(2),
+            "Revoking S11 lamp power did not invalidate Item 4 confirmation while preserving unaffected items");
+        Tap("读回：准备应急"); Expect(PreopCheck.SignInPage.Item);
+        Tap("跳过异常强行确认"); Expect(PreopCheck.SignInPage.Item);
+        Check(!pre.lightPowerOn && !pre.IsSignInItemValid(4),"Revoked prerequisite was bypassed");
+        Tap("协助恢复准备条件"); Expect(PreopCheck.SignInPage.Item);
+        Check(pre.lightPowerOn && pre.LightingValid,"Nurse readiness recovery did not restore surgical light");
+        Tap("向护士读回确认"); Expect(PreopCheck.SignInPage.Menu);
+        Check(pre.IsSignInItemValid(4),"Re-confirming restored Item 4 failed");
+
+        // Trigger X13 patient abnormal discomfort -> immediately pauses main Sign In flow!
+        pre.patientAbnormalDiscomfort=true;
+        yield return null;
+        Expect(PreopCheck.SignInPage.DiscomfortStop);
+        Capture("op-s12-x13",true);
+        Tap("忽略不适继续核查"); Expect(PreopCheck.SignInPage.DiscomfortStop);
+        Check(ui.note.text.Contains("X13"),"Ignoring X13 abnormal discomfort was allowed");
+        Tap("呼叫指导医师团队"); Expect(PreopCheck.SignInPage.DiscomfortStop);
+        Check(ui.description.text.Contains("不涉及自行给药"),"X13 instructor reply missing non-medication boundary");
+        Tap("评估平稳，重核准备"); Expect(PreopCheck.SignInPage.Menu);
+        Check(!pre.patientAbnormalDiscomfort && !pre.IsSignInItemValid(4),"X13 recovery did not require re-confirming readiness");
+
+        // Fill in omitted Item 3 and re-confirm Item 4 -> all 5 items valid!
+        Tap("读回：过敏用药"); Expect(PreopCheck.SignInPage.Item);
+        Tap("向护士读回确认"); Expect(PreopCheck.SignInPage.Menu);
+        Tap("读回：准备应急"); Expect(PreopCheck.SignInPage.Item);
+        Tap("向护士读回确认"); Expect(PreopCheck.SignInPage.Menu);
+        Check(pre.AllSignInItemsValid && pre.ConfirmedValidCount==5,"All 5 Sign In items should now be valid");
+        Capture("op-s12-all5",true);
+        Pass(stage);
+
+        stage="S12 failed save guard, duplicate-click & pause delivery guard, C_PreparationArea unlock and post-unlock revocation";
+        elapsed=record.elapsedSeconds; record.elapsedSeconds=-20; prior=record.events.Count;
+        Tap("完成首次核查"); Expect(PreopCheck.SignInPage.Menu);
+        Check(record.events.Count==prior && !pre.SignInCompleted && !pre.PreparationAreaUnlocked && ui.note.text.Contains("保存失败"),
+            "Failed S12 save started nurse delivery or unlocked preparation area");
+        record.elapsedSeconds=elapsed;
+
+        // Click the physical submit button twice in rapid succession, then pause mid-delivery to prove pause freezes delivery and never duplicates items.
+        var submitBtn=Action(ui,"完成首次核查");
+        submitBtn.onClick.Invoke();
+        submitBtn.onClick.Invoke();
+        Check(pre.signInDelivering && !pre.SignInCompleted && !pre.preparedSupplyPack.activeSelf,"Nurse delivery did not enter staged guard");
+        rig.Pause();
+        yield return new WaitForSeconds(.48f);
+        Check(pre.signInDelivering && !pre.SignInCompleted && !pre.preparedSupplyPack.activeSelf,"Pause did not freeze nurse preparation pack delivery");
+        rig.Resume();
+        float finishDeadline=Time.realtimeSinceStartup+2.0f;
+        while(!pre.SignInCompleted && Time.realtimeSinceStartup<finishDeadline) yield return null;
+        Expect(PreopCheck.SignInPage.Finished);
+        int packInstances=FindObjectsOfType<Transform>(true).Count(t=>t.name==PreopCheck.SignInPrepPackObjectName);
+        Check(pre.SignInCompleted && pre.PreparationAreaUnlocked && pre.preparedSupplyPack.activeSelf && pre.preparationReadyBeacon.activeSelf
+            && pre.IssuedPrepPackCount==1 && packInstances==1 && Count("S12","完成")==1,
+            "S12 completion/unlock or single-instance pack delivery invalid: issued="+pre.IssuedPrepPackCount+" objs="+packInstances+" done="+Count("S12","完成"));
+        Capture("op-s12-done",true);
+
+        // Post-completion check mark deletion ("删除一个核查标记即阻断局麻") must immediately withdraw authorization & lock C_PreparationArea!
+        pre.RevokeSignInItem(1,"抽检删除部位标记确认");
+        Check(!pre.SignInCompleted && !pre.PreparationAreaUnlocked && !pre.preparedSupplyPack.activeSelf && pre.CurrentSignIn==PreopCheck.SignInPage.Menu,
+            "Deleting a confirmed check mark did not withdraw Sign In authorization and lock C_PreparationArea");
+        // Re-confirm Item 1 and re-complete -> still strictly 1 pack instance (no duplicate item issued!).
+        Tap("读回：部位标记"); Expect(PreopCheck.SignInPage.Item);
+        Tap("向护士读回确认"); Expect(PreopCheck.SignInPage.Menu);
+        Tap("后两项与提交"); Expect(PreopCheck.SignInPage.Menu);
+        yield return PressButton(Action(ui,"完成首次核查"));
+        finishDeadline=Time.realtimeSinceStartup+2.0f;
+        while(!pre.SignInCompleted && Time.realtimeSinceStartup<finishDeadline) yield return null;
+        Expect(PreopCheck.SignInPage.Finished);
+        packInstances=FindObjectsOfType<Transform>(true).Count(t=>t.name==PreopCheck.SignInPrepPackObjectName);
+        Check(pre.SignInCompleted && pre.PreparationAreaUnlocked && pre.preparedSupplyPack.activeSelf
+            && pre.IssuedPrepPackCount==1 && packInstances==1 && ActionLabels(ui).SequenceEqual(new[]{"返回大厅复盘"}),
+            "Re-authorizing S12 duplicated prep pack or failed to re-unlock: issued="+pre.IssuedPrepPackCount+" objs="+packInstances);
+
+        var archive=JsonUtility.FromJson<TrainingArchive>(File.ReadAllText(Path.Combine(HallRecords.SaveDirectory,"sessions.json")));
+        var saved=archive.records.Single(r=>r.id==id);
+        Check(saved.status=="进行中" && saved.events.Count(e=>e.step=="S12" && e.kind=="流程")==1
+            && saved.events.Any(e=>e.step=="S12" && e.kind=="完成") && !saved.events.Any(e=>e.step=="S13" || e.step=="S59"),"Incorrect S12 checkpoint on disk");
+        File.AppendAllText(Work+"/intake.txt","\n--- S12\n"+string.Join("\n",saved.events.Where(e=>e.step=="S12").Select(e=>e.step+" "+e.kind+" "+e.message)));
         Pass(stage);
     }
     IEnumerator CheckConsentRefusal()
@@ -1220,13 +1384,15 @@ public sealed class HallRuntimeCheck : MonoBehaviour
             yield return CheckSiteMarking();
             yield return CheckPositioning();
             yield return CheckWorkspace();
-            stage="S11 return to hall with unfinished status";
+            yield return CheckSignIn();
+            stage="S12 return to hall with unfinished status";
             Action(FindObjectOfType<ProcedureIntake>(),"返回大厅复盘").onClick.Invoke();
             deadline=Time.realtimeSinceStartup+12f;
             while(SceneManager.GetActiveScene().name!="学习大厅" && Time.realtimeSinceStartup<deadline) yield return null;
             Check(SceneManager.GetActiveScene().name=="学习大厅","Return to hall timed out");
             yield return FindRig();
-            Check(!TrainingSession.Current && hall.detailPage.activeSelf && HallRecords.Records.Last().status=="未完成（返回大厅）" && hall.detailText.text.Contains("已完成无影灯照明、台高同步调节、双手可达性及工作区分区边界核实"),"Review lost the S11 record");
+            Check(!TrainingSession.Current && hall.detailPage.activeSelf && HallRecords.Records.Last().status=="未完成（返回大厅）"
+                && hall.detailText.text.Contains("已完成麻醉前首次团队核查（Sign In）"),"Review lost the S12 record");
             Capture("op-review",true); Pass(stage);
             yield return CheckConsentRefusal();
             FinishTests();
