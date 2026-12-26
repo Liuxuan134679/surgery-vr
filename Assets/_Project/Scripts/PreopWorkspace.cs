@@ -260,7 +260,8 @@ namespace ShuQi.VR
                     var handleCol=lightHandle.GetComponent<Collider>();
                     foreach(var col in lightGroup.GetComponentsInChildren<Collider>(true))
                     {
-                        if(!col || col==handleCol) continue;
+                        // The visual cylinders lose their temporary CapsuleColliders at frame end.
+                        if(!col || col.transform.IsChildOf(lightHandle.transform)) continue;
                         if(!lightHandle.heldIgnoreColliders.Contains(col)) lightHandle.heldIgnoreColliders.Add(col);
                         if(Application.isPlaying && handleCol) Physics.IgnoreCollision(handleCol,col,true);
                     }

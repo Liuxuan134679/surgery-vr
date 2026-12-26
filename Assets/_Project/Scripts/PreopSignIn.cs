@@ -238,6 +238,7 @@ namespace ShuQi.VR
         {
             if(signInConfirmed==null || index<0 || index>=signInConfirmed.Length) return;
             signInConfirmed[index]=false;
+            if(InPreparation) { SuspendPreparation(); return; }
             SyncSignInPrerequisites(true,SignInTitles[index]+"（"+reason+"）");
         }
 
@@ -344,7 +345,7 @@ namespace ShuQi.VR
         void ActivateSinglePrepPack()
         {
             EnsureSignInRig();
-            if(preparedSupplyPack) preparedSupplyPack.SetActive(true);
+            if(preparedSupplyPack) preparedSupplyPack.SetActive(resumeStage==Stage.None || resumeStage==Stage.S13);
             if(!prepPackIssuedOnce)
             {
                 prepPackIssuedOnce=true;
@@ -373,7 +374,9 @@ namespace ShuQi.VR
                 intake.Notice("递送中止    核查前置条件在确认期间发生变化，请重新复核后再提交。",true);
                 yield break;
             }
-            if(!intake.Record(SignInStep,"已完成麻醉前首次团队核查（Sign In），护士已确认并开放 C 准备区（备物 "+SignInPrepPackId+"）","完成"))
+            string delivery=resumeStage==Stage.None?"已完成麻醉前首次团队核查（Sign In），护士已确认并开放 C 准备区（备物 "+PackId+"）"
+                :"已完成首次核查复核，保留备物 "+PackId+" 与原有进度";
+            if(!intake.Record(SignInStep,delivery,resumeStage==Stage.None?"完成":"纠正"))
             {
                 ShowSignIn(SignInPage.Menu);
                 yield break;
@@ -564,8 +567,11 @@ namespace ShuQi.VR
                     break;
 
                 case SignInPage.Aborted:
-                case SignInPage.Finished:
                     intake.rig.ReturnToHall();
+                    break;
+                case SignInPage.Finished:
+                    if(option==0) BeginPreparation();
+                    else intake.rig.ReturnToHall();
                     break;
             }
         }
@@ -848,10 +854,17 @@ namespace ShuQi.VR
                     break;
 
                 case SignInPage.Finished:
+                    if(resumeStage!=Stage.None)
+                    {
+                        intake.Content("首次核查已恢复",
+                            "护士    「五项核查已重新确认。」\n保留原有备物与清点进度。\n接续    "+(resumeStage==Stage.Gloves?"S15–S16":resumeStage.ToString()),
+                            "请放下物品并站稳。","继续准备","返回大厅复盘");
+                        break;
+                    }
                     intake.Content("麻醉前首次团队核查（Sign In）完成",
-                        "核查结论    身份、部位标记、同意、过敏与局麻应急五项已核实\n护士确认    「首次团队核查通过，C 准备区备物已就位开放。」\n开放区域    C_PreparationArea（备物 "+SignInPrepPackId+" 已解锁）\n下一步      第 03 批 · S13 检查器械与耗材包装（待接入）",
-                        "第 02 批（S07–S12）已全部跑通，病例仍未完成。返回大厅可查看 S05–S12 记录。",
-                        "返回大厅复盘");
+                        "护士    「五项核查已确认，备物包已送达。」\n备物包    "+SignInPrepPackId+"\n下一步    前往 C 区检查包装并换手套",
+                        "请先放下手中物品，站稳后再换位。",
+                        "前往备物台","返回大厅复盘");
                     break;
             }
         }

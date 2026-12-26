@@ -40,7 +40,7 @@ public sealed class HallRuntimeCheck : MonoBehaviour
     void Awake() { startedTime=Time.realtimeSinceStartup; DontDestroyOnLoad(gameObject); Directory.CreateDirectory(Work); File.WriteAllText(Work+"/runtime-progress.txt",""); File.WriteAllText(Work+"/runtime-errors.txt",""); File.WriteAllText(Work+"/runtime-result.txt","RUNNING"); Application.logMessageReceived+=OnLog; }
     void Update()
     {
-        if(!finished && Time.realtimeSinceStartup-startedTime>150)
+        if(!finished && Time.realtimeSinceStartup-startedTime>240)
         {
             File.WriteAllText(Work+"/runtime-result.txt","FAIL timeout at "+stage);
             if(File.Exists(Marker)) File.Delete(Marker);
@@ -51,6 +51,13 @@ public sealed class HallRuntimeCheck : MonoBehaviour
     {
         if(type!=LogType.Error && type!=LogType.Exception && type!=LogType.Assert) return;
         errors.Add(stage+": "+message); File.WriteAllLines(Work+"/runtime-errors.txt",errors);
+        if(type==LogType.Exception && !finished)
+        {
+            finished=true;
+            if(File.Exists(Marker)) File.Delete(Marker);
+            File.WriteAllText(Work+"/runtime-result.txt","FAIL "+stage+"\n"+message);
+            EditorApplication.delayCall+=()=>EditorApplication.isPlaying=false;
+        }
     }
     void Check(bool value,string message)
     {
@@ -1288,7 +1295,7 @@ public sealed class HallRuntimeCheck : MonoBehaviour
         Expect(PreopCheck.SignInPage.Finished);
         packInstances=FindObjectsOfType<Transform>(true).Count(t=>t.name==PreopCheck.SignInPrepPackObjectName);
         Check(pre.SignInCompleted && pre.PreparationAreaUnlocked && pre.preparedSupplyPack.activeSelf
-            && pre.IssuedPrepPackCount==1 && packInstances==1 && ActionLabels(ui).SequenceEqual(new[]{"返回大厅复盘"}),
+            && pre.IssuedPrepPackCount==1 && packInstances==1 && ActionLabels(ui).SequenceEqual(new[]{"前往备物台","返回大厅复盘"}),
             "Re-authorizing S12 duplicated prep pack or failed to re-unlock: issued="+pre.IssuedPrepPackCount+" objs="+packInstances);
 
         var archive=JsonUtility.FromJson<TrainingArchive>(File.ReadAllText(Path.Combine(HallRecords.SaveDirectory,"sessions.json")));
@@ -1298,6 +1305,228 @@ public sealed class HallRuntimeCheck : MonoBehaviour
         File.AppendAllText(Work+"/intake.txt","\n--- S12\n"+string.Join("\n",saved.events.Where(e=>e.step=="S12").Select(e=>e.step+" "+e.kind+" "+e.message)));
         Pass(stage);
     }
+    IEnumerator CheckPreparation()
+    {
+        var ui=FindObjectOfType<ProcedureIntake>();
+        var pre=ui.preop;
+        var record=TrainingSession.Current.Record;
+        var eye=rig.player.headCamera.transform;
+        int Count(string step,string kind)=>record.events.Count(e=>e.step==step && e.kind==kind);
+        void Tap(string label)=>Action(ui,label).onClick.Invoke();
+        void Expect(PreopCheck.Stage expected)=>Check(pre.CurrentStage==expected && !ui.Busy,
+            "Expected "+expected+" got "+pre.CurrentStage+" "+ui.heading.text+" "+ui.note.text);
+        void Log(string msg)=>File.AppendAllText(Work+"/prep-debug.txt",msg+"\n");
+        IEnumerator Palm(bool leftHand,Vector3 target)
+        {
+            var hand=leftHand?rig.player.handLeft:rig.player.handRight;
+            var c=leftHand?rig.leftController:rig.rightController;
+            for(int n=0;n<3;n++)
+            {
+                Pose(leftHand,c.position+target-hand.palmTransform.position,c.rotation);
+                yield return new WaitForSeconds(.14f);
+            }
+        }
+        IEnumerator GripPrep(Grabbable item)
+        {
+            Pose(false,eye.position+eye.rotation*new Vector3(.18f,-.32f,.32f),eye.rotation);
+            yield return new WaitForSeconds(.3f);
+            var palm=rig.player.handRight.palmTransform;
+            // Move the tracked hand over each real pickup. Keep the item on its physics surface.
+            var c=rig.rightController;
+            var gap=item.GetComponent<BoxCollider>().size.y*.5f+.05f;
+            for(int i=0;i<5;i++)
+            {
+                var delta=Quaternion.FromToRotation(palm.forward,Vector3.down);
+                var p=item.transform.position+Vector3.up*(gap+(i==0?.14f:0));
+                Pose(false,p+delta*(c.position-palm.position),delta*c.rotation);
+                yield return new WaitForSeconds(.12f);
+            }
+            var hand=rig.player.handRight;
+            hand.highlighter.ClearHighlights(); hand.highlighter.UpdateHighlight(true,true);
+            Grip(false,true);
+            float limit=Time.realtimeSinceStartup+2.5f;
+            while(!item.GetHeldBy().Contains(hand) && Time.realtimeSinceStartup<limit) yield return null;
+            Check(hand.holdingObj==item && item.IsHeld(),"Grip failed "+item.name+" obj="+item.transform.position+" palm="+palm.position);
+        }
+        IEnumerator MoveHeld(Grabbable item,Vector3 target,Quaternion rot)
+        {
+            var c=rig.rightController;
+            var origin=item.transform.position;
+            var from=item.transform.rotation;
+            for(int n=1;n<=16 && item.IsHeld();n++)
+            {
+                var t=Mathf.Min(1,n/10f);
+                var delta=Quaternion.Slerp(from,rot,t)*Quaternion.Inverse(item.transform.rotation);
+                Pose(false,Vector3.Lerp(origin,target,t)+delta*(c.position-item.transform.position),delta*c.rotation);
+                yield return new WaitForSeconds(.055f);
+            }
+            Log("Move "+item.name+" to "+target+" actual "+item.transform.position+" held="+item.IsHeld()+" up="+item.transform.up);
+        }
+        IEnumerator Drop(Grabbable item)
+        {
+            Grip(false,false);
+            yield return new WaitForSeconds(.16f);
+            Log("Release "+item.name+" @"+item.transform.position+" v="+item.body.velocity);
+            Pose(false,eye.position+eye.rotation*new Vector3(.19f,-.26f,.34f),eye.rotation);
+            yield return new WaitForSeconds(.38f);
+            Log("Settled "+item.transform.position+" "+ui.description.text.Replace("\n"," / "));
+        }
+        stage="S13 entry, flip, reject defective pack, distinct replacement & durable acceptance";
+        File.WriteAllText(Work+"/prep-debug.txt","");
+        float original=record.elapsedSeconds;
+        record.elapsedSeconds=-10;
+        Tap("前往备物台"); Expect(PreopCheck.Stage.S12);
+        record.elapsedSeconds=original;
+        pre.damagedPack=true;
+        yield return PressButton(Action(ui,"前往备物台"));
+        yield return new WaitForSeconds(.95f);
+        Expect(PreopCheck.Stage.S13);
+        Log("C eye "+eye.position+" table "+pre.Package.transform.position+" panel "+ui.panel.transform.position);
+        Capture("op-s13",true);
+        Tap("核对并交");Expect(PreopCheck.Stage.S13);
+        Tap("退回更换");
+        Check(pre.PackSerial==2 && !pre.PackTurned && pre.IssuedPrepPackCount==1,"Replacement not unique");
+        Tap("核对并交");Expect(PreopCheck.Stage.S13);
+        var pack=pre.Package;
+        var packHome=pack.transform.position;
+        yield return GripPrep(pack);
+        yield return MoveHeld(pack,eye.position+new Vector3(.04f,-.31f,.43f),Quaternion.Euler(180,0,0));
+        Check(pre.PackTurned,"No flip detected "+pack.transform.up);
+        Tap("核对并交");Expect(PreopCheck.Stage.S13);
+        yield return MoveHeld(pack,eye.position+new Vector3(.04f,-.31f,.43f),Quaternion.identity);
+        yield return MoveHeld(pack,packHome+Vector3.up*.08f,Quaternion.identity);
+        yield return Drop(pack);
+        Tap("核对并交"); Expect(PreopCheck.Stage.S14);
+        Check(Count("S13","完成")==1 && Count("S13","纠正")==1,"Wrong pack event count");
+        Pass(stage);
+        stage="S14 cap, mask via AutoHand and explicit hand readiness";
+        Tap("确认手部"); Expect(PreopCheck.Stage.S14);
+        Capture("op-s14",true);
+        foreach(var item in new[]{pre.Cap,pre.Mask})
+        {
+            yield return GripPrep(item);
+            yield return MoveHeld(item,eye.position+new Vector3(.01f,item==pre.Cap?.08f:-.10f,.165f),Quaternion.identity);
+            Grip(false,false);yield return new WaitForSeconds(.22f);
+            Check(!item.gameObject.activeSelf && !item.IsHeld(),"Wearable not accepted "+item.name+" "+item.transform.position);
+        }
+        Tap("确认手部"); Expect(PreopCheck.Stage.Gloves);
+        Check(pre.CapOn && pre.MaskOn && Count("S14","完成")==1,"Attire incomplete"); Pass(stage);
+
+        stage="S15-S16 same bench, pause and wrong side, independent glove contacts, hand tint";
+        var leftPad=pre.GloveTarget(0).position;
+        var rightPad=pre.GloveTarget(1).position;
+        var rest=eye.position+Vector3.forward*.31f-Vector3.up*.21f;
+        yield return Palm(false,rest+Vector3.right*.18f);
+        yield return Palm(true,rest-Vector3.right*.18f);
+        Capture("op-gloves",true,lookAt:pre.GloveTarget(0));
+        yield return Palm(false,leftPad);
+        Check(!pre.IsGloved(0) && !pre.IsGloved(1),"Wrong hand accepted");
+        rig.Pause(); yield return null;
+        yield return Palm(false,rightPad);
+        Check(!pre.IsGloved(1),"Pause allowed glove change");
+        rig.Resume();yield return new WaitForSeconds(.24f);
+        Check(!pre.IsGloved(1),"Paused contact counted on resume");
+        yield return Palm(false,rest+Vector3.right*.18f);
+        yield return Palm(false,rightPad);
+        Check(pre.IsGloved(1) && !pre.IsGloved(0) && !pre.BothGloved && ActionLabels(ui).Length==0,
+            "Only right should be gloved "+rig.player.handRight.palmTransform.position+" target "+rightPad);
+        yield return Palm(false,rest+Vector3.right*.18f);
+        yield return Palm(true,leftPad);
+        Check(pre.BothGloved && Count("S15","完成")==1 && Count("S16","完成")==1,"Left glove did not finish pair");
+        yield return Palm(true,rest-Vector3.right*.18f);
+        Capture("op-gloved",true);Pass(stage);
+
+        stage="S17 peripheral contact blocks counting and requires fresh glove without double completion";
+        yield return PressButton(Action(ui,"前往器械台"));
+        yield return new WaitForSeconds(.91f);
+        Expect(PreopCheck.Stage.S17);
+        Log("D eye "+eye.position+" slot "+pre.PlacementTarget+" delivery "+pre.CurrentItem.transform.position);
+        Check(pre.CurrentItem.transform.position.y>pre.PlacementTarget.y-.013f,"Delivery item sunk below the blue tray");
+        Capture("op-s17",true);
+        Capture("op-tray",true,lookAt:pre.CurrentItem.transform);
+        Tap("提交初次");Check(!pre.CountConfirmed && pre.Counted==0,"Empty tray accepted");
+        yield return Palm(false,pre.OutsideZone+Vector3.up*.03f);
+        Check(!pre.IsGloved(1) && pre.IsGloved(0) && !pre.CurrentItem.isGrabbable,"Peripheral zone ignored");
+        yield return Palm(false,eye.position+new Vector3(.2f,-.22f,.3f));
+        yield return Palm(false,pre.GloveTarget(1).position);
+        Check(pre.BothGloved && pre.CurrentItem.isGrabbable && Count("S16","完成")==1,"Reglove not restored");
+        Pass(stage);
+
+        stage="S17 isolated drop, replacement lineage, real grips and unique stable placement";
+        var old=pre.CurrentItemId;
+        var first=pre.CurrentItem;
+        first.body.position=first.transform.position+Vector3.down*.4f;
+        yield return new WaitForSeconds(.16f);
+        Check(pre.ItemQuarantined && pre.Counted==0,"Drop not quarantined");
+        Tap("请护士补发");
+        rig.Pause();yield return new WaitForSeconds(.16f);
+        var replacement=pre.CurrentItem;
+        rig.Resume();yield return new WaitForSeconds(.24f);
+        Check(replacement==pre.CurrentItem && pre.Counted==0 && !pre.ItemQuarantined,"Pause changed replacement");
+        Check(old!=pre.CurrentItemId && record.events.Any(e=>e.message.Contains(old) && e.message.Contains(pre.CurrentItemId)),"Replacement lost provenance");
+        int total=pre.CountTotal;
+        Check(total==9,"Unexpected initial count");
+        for(int number=0;number<total;number++)
+        {
+            var tool=pre.CurrentItem;
+            string id=pre.CurrentItemId;
+            var dest=pre.PlacementTarget;
+            Log("Grip "+id+" at "+tool.transform.position+" -> "+dest);
+            yield return GripPrep(tool);
+            if(number==0)
+            {
+                yield return MoveHeld(tool,dest+new Vector3(.17f,.04f,0),Quaternion.identity);
+                yield return Drop(tool);
+                Check(pre.Counted==0 && !pre.ItemQuarantined,"Wrong slot accepted");
+                Tap("请护士重递");
+                Check(id==pre.CurrentItemId,"Re-offer replaced good item");
+                yield return GripPrep(tool);
+            }
+            yield return MoveHeld(tool,dest+Vector3.up*.045f,Quaternion.identity);
+            Check(pre.Counted==number,"Held item counted");
+            yield return Drop(tool);
+            Check(pre.Counted==number+1 && !tool.isGrabbable,"Placement "+id+" failed "+tool.transform.position+
+                " target "+dest+" note "+ui.note.text+" header "+ui.heading.text);
+            if(number==0)
+            {
+                var second=pre.CurrentItem;
+                pre.RevokeSignInItem(1);
+                Check(!pre.PreparationAreaUnlocked && !pre.S19Ready,"Revoked authorization still active");
+                Tap("返回床旁核查"); yield return new WaitForSeconds(.95f);
+                Expect(PreopCheck.Stage.S12);
+                Tap("读回：部位标记"); Tap("向护士读回确认"); Tap("后两项与提交"); Tap("完成首次核查");
+                yield return new WaitForSeconds(.55f);
+                Tap("继续准备"); yield return new WaitForSeconds(.95f);
+                Expect(PreopCheck.Stage.S17);
+                Check(pre.Counted==1 && pre.CurrentItem==second && pre.BothGloved && !pre.preparedSupplyPack.activeSelf
+                    && pre.IssuedPrepPackCount==1,"Recheck lost count state or issued a new pack");
+            }
+        }
+        Check(Count("S17","清点")==total,"Duplicate item");
+        Capture("op-counted",true,lookAt:first.transform);
+        Tap("提交初次");Check(pre.CountConfirmed && Count("S17","完成")==1,"First count not saved");
+        Pass(stage);
+
+        stage="S18 correct product and history, save failure, S19 boundary, same case ID";
+        pre.wrongProduct=true;
+        Tap("返回床旁");yield return new WaitForSeconds(.95f);
+        Expect(PreopCheck.Stage.S18);
+        Tap("核对并接收");
+        Check(!pre.ProductAccepted && ui.note.text.Contains("无法接收"),"Wrong label accepted");
+        Capture("op-s18-mismatch",true);
+        Tap("请护士复核");
+        original=record.elapsedSeconds;record.elapsedSeconds=-10;
+        Tap("核对并接收");Check(!pre.ProductAccepted && ui.note.text.Contains("保存失败"),"Bad save advanced S18");
+        record.elapsedSeconds=original;
+        yield return PressButton(Action(ui,"核对并接收"));
+        Check(pre.S19Ready && Count("S18","完成")==1 && !record.events.Any(e=>e.step=="S19" || e.step=="S59"),"Bad S18 boundary");
+        var saved=JsonUtility.FromJson<TrainingArchive>(File.ReadAllText(Path.Combine(HallRecords.SaveDirectory,"sessions.json"))).records.Single(r=>r.id==record.id);
+        Check(saved.status=="进行中" && saved.events.Count(e=>e.step=="S18" && e.kind=="完成")==1,"Lost S18 checkpoint");
+        File.WriteAllLines(Work+"/preparation.txt",saved.events.Where(e=>string.CompareOrdinal(e.step,"S13")>=0).Select(e=>e.step+" "+e.kind+" "+e.message));
+        Capture("op-prepared",true);
+        Pass(stage);
+    }
+
     IEnumerator CheckConsentRefusal()
     {
         stage="S08 patient refusal safely stops progression, preserves reason and returns";
@@ -1385,14 +1614,15 @@ public sealed class HallRuntimeCheck : MonoBehaviour
             yield return CheckPositioning();
             yield return CheckWorkspace();
             yield return CheckSignIn();
-            stage="S12 return to hall with unfinished status";
+            yield return CheckPreparation();
+            stage="S18 return to hall with unfinished status";
             Action(FindObjectOfType<ProcedureIntake>(),"返回大厅复盘").onClick.Invoke();
             deadline=Time.realtimeSinceStartup+12f;
             while(SceneManager.GetActiveScene().name!="学习大厅" && Time.realtimeSinceStartup<deadline) yield return null;
             Check(SceneManager.GetActiveScene().name=="学习大厅","Return to hall timed out");
             yield return FindRig();
             Check(!TrainingSession.Current && hall.detailPage.activeSelf && HallRecords.Records.Last().status=="未完成（返回大厅）"
-                && hall.detailText.text.Contains("已完成麻醉前首次团队核查（Sign In）"),"Review lost the S12 record");
+                && hall.detailText.text.Contains("已完成麻醉前首次团队核查（Sign In）") && hall.detailText.text.Contains("已比对 S07"),"Review lost the S12/S18 record");
             Capture("op-review",true); Pass(stage);
             yield return CheckConsentRefusal();
             FinishTests();

@@ -168,7 +168,7 @@ namespace ShuQi.VR
             return p.handLeft.holdingObj || p.handRight.holdingObj || p.handLeft.IsGrabbing() || p.handRight.IsGrabbing();
         }
 
-        IEnumerator GoToBed()
+        public IEnumerator MoveTo(Transform stand,Vector3 panelPosition,Quaternion panelRotation,System.Action arrived)
         {
             Moving=true;
             yield return null;
@@ -178,14 +178,16 @@ namespace ShuQi.VR
             if(!rig.TrackingSuspended && !HandsBusy())
             {
                 rig.teleporter.CancelTeleport();
-                rig.player.SetPosition(bedsideStand.position,bedsideStand.rotation);
-                panel.transform.SetPositionAndRotation(bedsidePanel.position,bedsidePanel.rotation);
-                Show(Page.Ask);
+                rig.player.SetPosition(stand.position,stand.rotation);
+                panel.transform.SetPositionAndRotation(panelPosition,panelRotation);
+                arrived();
             }
             rig.EndTransition();
             while(rig.fade.alpha>.01f) yield return null;
             Moving=false;
         }
+
+        IEnumerator GoToBed() => MoveTo(bedsideStand,bedsidePanel.position,bedsidePanel.rotation,()=>Show(Page.Ask));
 
         void Nod()
         {
