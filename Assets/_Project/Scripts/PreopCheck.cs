@@ -35,7 +35,7 @@ namespace ShuQi.VR
     // 按钮点击由 ProcedureIntake 在交接后唯一转发到这里，步骤号显式写入。
     public sealed partial class PreopCheck : MonoBehaviour
     {
-        public enum Stage { None, S07, S08, S09, S10 }
+        public enum Stage { None, S07, S08, S09, S10, S11 }
         public enum Page { Menu, Answer, Review, Finished }
         public Stage CurrentStage { get; private set; }
         public Page Current { get; private set; }
@@ -92,12 +92,14 @@ namespace ShuQi.VR
             if(!intake) intake=GetComponent<ProcedureIntake>();
             EnsureSiteRig();
             EnsurePositioningRig();
+            EnsureWorkspaceRig();
         }
 
         void Update()
         {
             if(CurrentStage==Stage.S09) UpdateSiteMark();
             UpdatePositioning();
+            if(CurrentStage==Stage.S11) UpdateWorkspace();
         }
 
         void SyncAll()
@@ -136,6 +138,7 @@ namespace ShuQi.VR
             if(CurrentStage==Stage.S08) { ChooseConsent(option); return; }
             if(CurrentStage==Stage.S09) { ChooseSiteMark(option); return; }
             if(CurrentStage==Stage.S10) { ChoosePositioning(option); return; }
+            if(CurrentStage==Stage.S11) { ChooseWorkspace(option); return; }
             SyncAll();
             switch(Current)
             {

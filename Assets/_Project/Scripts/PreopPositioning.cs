@@ -46,6 +46,17 @@ namespace ShuQi.VR
 
         public void EnsurePositioningRig(Material paleAsset=null,Material clothAsset=null,Material guideAsset=null,Material metalAsset=null,Material whiteAsset=null)
         {
+            if(!basePatientCaptured && patientReferenceRoot)
+            {
+                basePatientPos=patientReferenceRoot.position;
+                basePatientRot=patientReferenceRoot.rotation;
+                basePatientCaptured=true;
+            }
+            if(Application.isPlaying && headSupportSocket && limbSupportSocket && privacyCoverSocket && headSupport && limbSupport && foldedPrivacyCover)
+            {
+                BindPositioningEvents();
+                return;
+            }
             EnsureSiteRig(null,guideAsset,metalAsset,whiteAsset);
             if(!patientReferenceRoot) return;
             var room=transform.parent;
@@ -523,7 +534,8 @@ namespace ShuQi.VR
                     break;
 
                 case PositioningPage.Finished:
-                    intake.rig.ReturnToHall();
+                    if(option==1) { intake.rig.ReturnToHall(); return; }
+                    BeginWorkspace();
                     break;
             }
         }
@@ -582,8 +594,8 @@ namespace ShuQi.VR
                 "体位 已就位  ·  双支撑 已放好  ·  隐私盖布 已展开  ·  舒适度 已确认",
                 "下一步 S11 调整照明与工作区");
             intake.Content("体位摆放与隐私保护完成",
-                "已就位          俯卧术位、头部支撑垫与前臂支撑垫（标记贴合）\n已遮盖          下身非无菌隐私盖布（与 S21 无菌铺巾分开）\n已确认          患者呼吸顺畅无受压，上背部术区暴露清楚\n下一步          S11  调整照明与工作区（待接入）",
-                "当前病例仍未完成。返回大厅可查看本轮 S05–S10 记录。","返回大厅复盘");
+                "已就位          俯卧术位、头部支撑垫与前臂支撑垫（标记贴合）\n已遮盖          下身非无菌隐私盖布（与 S21 无菌铺巾分开）\n已确认          患者呼吸顺畅无受压，上背部术区暴露清楚\n下一步          S11  调整照明与工作区",
+                "可继续调整无影灯与工作区，或返回大厅查看本轮记录（病例仍未完成）。","继续 S11 照明与工作区","返回大厅复盘");
         }
     }
 }

@@ -102,7 +102,7 @@ namespace ShuQi.Editor
             return m;
         }
 
-        [MenuItem("ShuQi/Procedure Room/Configure Preop Check (S07-S10)")]
+        [MenuItem("ShuQi/Procedure Room/Configure Preop Check (S07-S11)")]
         public static void InstallPreop()
         {
             if(EditorApplication.isPlayingOrWillChangePlaymode) throw new InvalidOperationException("Exit Play Mode before configuring S07");
@@ -160,11 +160,15 @@ namespace ShuQi.Editor
                 var white=EnsureRoomMaterial("White",new Color(.94f,.97f,.96f));
                 var pale=EnsureRoomMaterial("Pale",new Color(.71f,.87f,.85f));
                 var cloth=EnsureRoomMaterial("SurgicalDrape",new Color(.20f,.47f,.48f));
+                var spotMat=EnsureRoomMaterial("LightSpot",new Color(1f,.98f,.84f),true);
+                var amber=EnsureRoomMaterial("SharpsAmber",new Color(.94f,.65f,.18f),true);
                 bool hadSite=preop.patientReferenceRoot && preop.operationSiteRoot && preop.markerPen && preop.inkTrail;
                 bool hadPos=preop.headSupportSocket && preop.limbSupportSocket && preop.privacyCoverSocket && preop.limbSupport && preop.foldedPrivacyCover;
+                bool hadWork=preop.lightHeadPivot && preop.lightHandle && preop.surgicalSpotLight && preop.instrumentReachTarget && preop.handoffReachTarget;
                 preop.EnsureSiteRig(violet,guide,metal,white);
                 preop.EnsurePositioningRig(pale,cloth,guide,metal,white);
-                if(!hadSite || !hadPos) changed=true;
+                preop.EnsureWorkspaceRig(guide,spotMat,metal,amber);
+                if(!hadSite || !hadPos || !hadWork) changed=true;
                 AssetDatabase.SaveAssets();
                 if(changed || scene.isDirty)
                 {
@@ -173,7 +177,7 @@ namespace ShuQi.Editor
                     EditorSceneManager.MarkSceneDirty(scene);
                     if(!EditorSceneManager.SaveScene(scene)) throw new Exception("Could not save PreopCheck");
                 }
-                Debug.Log("PREOP S07-S10 READY / cards="+(preop.cards!=null?preop.cards.Length:0)+" / pen="+(preop.markerPen!=null)+" / sockets="+(preop.headSupportSocket!=null && preop.limbSupportSocket!=null && preop.privacyCoverSocket!=null));
+                Debug.Log("PREOP S07-S11 READY / cards="+(preop.cards!=null?preop.cards.Length:0)+" / pen="+(preop.markerPen!=null)+" / sockets="+(preop.headSupportSocket!=null)+" / light="+(preop.lightHandle!=null));
             }
             finally
             {

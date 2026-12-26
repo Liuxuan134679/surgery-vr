@@ -615,6 +615,10 @@ namespace ShuQi.Editor
                                         && p.privacyCoverSocket.transform.IsChildOf(p.patientReferenceRoot),"S10 PlacePoint sockets not parented to PatientReferenceRoot");
                                     Require(p.headSupport && p.limbSupport && p.foldedPrivacyCover
                                         && p.lowerBodyCoverExpanded && p.lowerBodyCoverExpanded.transform.IsChildOf(p.patientReferenceRoot),"S10 supports or privacy cover incomplete");
+                                    if(p.lightHeadPivot)
+                                    {
+                                        Require(p.surgicalBed && p.lightHandle && p.surgicalSpotLight && p.instrumentReachTarget && p.handoffReachTarget,"S11 light handle, bed or reach targets incomplete");
+                                    }
                                 }
                             }
                         }

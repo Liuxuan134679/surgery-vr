@@ -968,13 +968,170 @@ public sealed class HallRuntimeCheck : MonoBehaviour
         record.elapsedSeconds=elapsed;
         yield return PressButton(Action(ui,"确认舒适并完成摆位"));
         Expect(PreopCheck.PositioningPage.Finished);
-        Check(pre.PositioningCompleted && pre.comfortConfirmed && ActionLabels(ui).SequenceEqual(new[]{"返回大厅复盘"}),"S10 finished state invalid");
+        Check(pre.PositioningCompleted && pre.comfortConfirmed && ActionLabels(ui).SequenceEqual(new[]{"继续 S11 照明与工作区","返回大厅复盘"}),"S10 finished state invalid");
         Capture("op-s10-done",true);
         var archive=JsonUtility.FromJson<TrainingArchive>(File.ReadAllText(Path.Combine(HallRecords.SaveDirectory,"sessions.json")));
         var saved=archive.records.Single(r=>r.id==id);
         Check(saved.status=="进行中" && saved.events.Count(e=>e.step=="S10" && e.kind=="完成")==1
             && saved.events.Count(e=>e.step=="S10" && e.kind=="流程")==1 && !saved.events.Any(e=>e.step=="S11" || e.step=="S59"),"Incorrect S10 checkpoint on disk");
         File.AppendAllText(Work+"/intake.txt","\n--- S10\n"+string.Join("\n",saved.events.Where(e=>e.step=="S10").Select(e=>e.step+" "+e.kind+" "+e.message)));
+        Pass(stage);
+    }
+    IEnumerator CheckWorkspace()
+    {
+        var ui=FindObjectOfType<ProcedureIntake>();
+        var pre=ui.preop;
+        var record=TrainingSession.Current.Record;
+        var id=record.id;
+        var eye=rig.player.headCamera.transform;
+        void Tap(string label)=>Action(ui,label).onClick.Invoke();
+        int Count(string step,string kind)=>record.events.Count(e=>e.step==step && e.kind==kind);
+        void Expect(PreopCheck.WorkspacePage p)=>Check(ui.Current==ProcedureIntake.Page.Handoff && pre.CurrentStage==PreopCheck.Stage.S11 && pre.CurrentWorkspace==p,"Expected S11 "+p+" got "+ui.Current+"/"+pre.CurrentStage+"/"+pre.CurrentWorkspace+" "+ui.note.text);
+
+        stage="S11 explicit continue, off-axis lamp grab, light-off and 3D beam-occlusion blocks";
+        yield return new WaitForSeconds(.4f);
+        Check(pre.CurrentStage==PreopCheck.Stage.S10 && pre.CurrentPositioning==PreopCheck.PositioningPage.Finished && !record.events.Any(e=>e.step=="S11"),"S11 auto-started");
+        float elapsed=record.elapsedSeconds; record.elapsedSeconds=-20; int prior=record.events.Count;
+        Tap("继续 S11");
+        Check(pre.CurrentStage==PreopCheck.Stage.S10 && record.events.Count==prior && ui.note.text.Contains("保存失败"),"Failed save entered S11");
+        record.elapsedSeconds=elapsed;
+        yield return PressButton(Action(ui,"继续 S11"));
+        Expect(PreopCheck.WorkspacePage.Adjust);
+        Check(Count("S11","流程")==1 && !pre.LightAimedAtLesion && pre.lightPowerOn,"S11 did not start with off-axis active lamp");
+        Capture("op-s11-initial",true);
+
+        // Before aiming light, advancing must be blocked.
+        Tap("下一步：分区"); Expect(PreopCheck.WorkspacePage.Adjust);
+        Check(ui.note.text.Contains("对光未达标"),"Off-axis lamp was not blocked");
+
+        // Reach up and grab SurgicalLightHandle in open air, test held-item locks, then aim beam onto LipomaStateAnchor.
+        var hand=rig.player.handRight;
+        var handle=pre.lightHandle;
+        Pose(false,eye.position+eye.rotation*new Vector3(.20f,.18f,.38f),eye.rotation);
+        yield return new WaitForSeconds(.30f);
+        Vector3 handleSpawn=hand.palmTransform.position+hand.palmTransform.forward*.065f;
+        handle.transform.SetPositionAndRotation(handleSpawn,Quaternion.identity);
+        handle.body.position=handleSpawn; handle.body.rotation=Quaternion.identity;
+        handle.body.velocity=handle.body.angularVelocity=Vector3.zero;
+        Physics.SyncTransforms(); yield return new WaitForFixedUpdate();
+        hand.highlighter.ClearHighlights(); hand.highlighter.UpdateHighlight(true,true);
+        Grip(false,true);
+        float until=Time.realtimeSinceStartup+2.5f;
+        while((hand.holdingObj!=handle || !handle.GetHeldBy().Contains(hand)) && Time.realtimeSinceStartup<until) yield return null;
+        Check(hand.holdingObj==handle,"Controller grip did not grab SurgicalLightHandle");
+
+        // Aim the lamp straight at LipomaStateAnchor by pulling the handle onto the pivot->lesion ray.
+        float handleRadius=Mathf.Abs(pre.lightHandleSocket.localPosition.y);
+        Vector3 aimHandlePos=pre.lightHeadPivot.position+(pre.lipomaAnchor.position-pre.lightHeadPivot.position).normalized*handleRadius;
+        for(int i=0;i<4;i++)
+        {
+            Vector3 handleToCtrl=rig.rightController.position-handle.transform.position;
+            Pose(false,aimHandlePos+handleToCtrl,eye.rotation);
+            yield return new WaitForSeconds(.18f);
+        }
+        Check(pre.LightAimedAtLesion,"Holding and pulling SurgicalLightHandle did not aim beam at lesion (err="+pre.LightSpotError+")");
+
+        // Held-object lock: cannot adjust bed height or advance while still holding the lamp handle.
+        float bedBeforeHoldTry=pre.bedHeightOffset;
+        Tap("床高 -2.5cm");
+        Check(Mathf.Abs(pre.bedHeightOffset-bedBeforeHoldTry)<.0001f,"Bed moved while holding lamp handle");
+        Tap("下一步：分区"); Expect(PreopCheck.WorkspacePage.Adjust);
+        Check(ui.note.text.Contains("持物锁定"),"Step transition allowed while holding lamp handle");
+
+        Grip(false,false); yield return new WaitForSeconds(.25f);
+        Check(!handle.IsHeld() && pre.LightAimedAtLesion,"Released lamp handle lost aim");
+        Pose(false,eye.position+eye.rotation*new Vector3(.2f,-.25f,.4f),eye.rotation);
+        yield return new WaitForSeconds(.25f);
+        Check(ui.description.text.Contains("已对准上背病灶"),"Panel light summary did not live-refresh after hand cleared beam: "+ui.description.text);
+        Capture("op-s11-light-aimed",true);
+
+        // Lamp-off block.
+        Tap("测试关灯");
+        Check(!pre.lightPowerOn && !pre.surgicalSpotLight.enabled,"Lamp did not turn off");
+        Tap("下一步：分区"); Expect(PreopCheck.WorkspacePage.Adjust);
+        Check(ui.note.text.Contains("照明不足"),"Turned-off lamp was allowed");
+        Capture("op-s11-light-off",true);
+        Tap("开启无影灯");
+        Check(pre.lightPowerOn && pre.surgicalSpotLight.enabled,"Lamp did not turn back on");
+
+        // Real 3D physical collider occlusion block along the light beam.
+        var blocker=GameObject.CreatePrimitive(PrimitiveType.Cube);
+        blocker.name="TemporaryBeamOccluder";
+        blocker.transform.position=Vector3.Lerp(pre.lightHeadPivot.position,pre.lipomaAnchor.position,.55f);
+        blocker.transform.localScale=new Vector3(.18f,.05f,.18f);
+        Physics.SyncTransforms();
+        Check(pre.LightBeamOccluded && !pre.LightingValid,"3D collider in light beam was not detected as occlusion");
+        Tap("下一步：分区"); Expect(PreopCheck.WorkspacePage.Adjust);
+        Check(ui.note.text.Contains("视野被遮挡"),"Occluded light beam was allowed");
+        Destroy(blocker); yield return null; Physics.SyncTransforms();
+        Check(!pre.LightBeamOccluded && pre.LightingValid,"Removing beam occluder did not restore lighting");
+        Pass(stage);
+
+        stage="S11 synchronous bed height adjustment and left/right table reachability";
+        float bedY0=pre.surgicalBed.position.y, patY0=pre.patientReferenceRoot.position.y, bandY0=ui.band.position.y;
+        float headPadY0=pre.headSupport.transform.position.y, limbPadY0=pre.limbSupport.transform.position.y, coverY0=pre.lowerBodyCoverExpanded.transform.position.y;
+        Vector3 midInk=pre.inkTrail.GetPosition(pre.inkTrail.positionCount/2);
+        float inkDist0=Vector3.Distance(pre.operationSiteRoot.TransformPoint(midInk),pre.lesionDome.position);
+
+        Tap("床高 -2.5cm"); Tap("床高 -2.5cm"); Tap("床高 +2.5cm");
+        const float expectedDelta=-.025f;
+        Check(Mathf.Abs(pre.bedHeightOffset-expectedDelta)<.0001f && pre.bedHeightAdjusted,"Bed height offset wrong");
+        Check(Mathf.Abs((pre.surgicalBed.position.y-bedY0)-expectedDelta)<.0002f
+            && Mathf.Abs((pre.patientReferenceRoot.position.y-patY0)-expectedDelta)<.0002f
+            && Mathf.Abs((ui.band.position.y-bandY0)-expectedDelta)<.0002f
+            && Mathf.Abs((pre.headSupport.transform.position.y-headPadY0)-expectedDelta)<.0002f
+            && Mathf.Abs((pre.limbSupport.transform.position.y-limbPadY0)-expectedDelta)<.0002f
+            && Mathf.Abs((pre.lowerBodyCoverExpanded.transform.position.y-coverY0)-expectedDelta)<.0002f,"Bed, patient, supports, cover or wristband did not elevate synchronously");
+        Check(!pre.bedFootprint || Mathf.Abs(pre.bedFootprint.position.y-.06f)<.001f,"Bed floor blocker lifted off floor");
+        float inkDist1=Vector3.Distance(pre.operationSiteRoot.TransformPoint(pre.inkTrail.GetPosition(pre.inkTrail.positionCount/2)),pre.lesionDome.position);
+        Check(Mathf.Abs(inkDist1-inkDist0)<.0001f,"S09 surface mark drifted after bed height adjustment");
+
+        // Before dual-hand reachability check, transition is blocked.
+        Tap("下一步：分区"); Expect(PreopCheck.WorkspacePage.Adjust);
+        Check(ui.note.text.Contains("可达性待测"),"Unverified table reachability passed");
+
+        // Left hand reaches InstrumentReachTarget on D_InstrumentCart; right hand reaches HandoffReachTarget on E_HandoffAndSharps.
+        var leftHand=rig.player.handLeft;
+        Vector3 lOff=rig.leftController.position-leftHand.palmTransform.position;
+        Pose(true,pre.instrumentReachTarget.position+lOff,eye.rotation);
+        float reachDeadline=Time.realtimeSinceStartup+1.8f;
+        while(!pre.leftReachConfirmed && Time.realtimeSinceStartup<reachDeadline) yield return null;
+        Check(pre.leftReachConfirmed,"Left hand could not naturally reach D_InstrumentCart target");
+
+        Vector3 rOff=rig.rightController.position-hand.palmTransform.position;
+        Pose(false,pre.handoffReachTarget.position+rOff,eye.rotation);
+        reachDeadline=Time.realtimeSinceStartup+1.8f;
+        while(!pre.rightReachConfirmed && Time.realtimeSinceStartup<reachDeadline) yield return null;
+        Check(pre.rightReachConfirmed,"Right hand could not naturally reach E_HandoffAndSharps target");
+
+        Pose(true,eye.position+eye.rotation*new Vector3(-.22f,-.30f,.34f),eye.rotation);
+        Pose(false,eye.position+eye.rotation*new Vector3(.2f,-.25f,.4f),eye.rotation);
+        yield return new WaitForSeconds(.28f);
+        Capture("op-s11-adjust-ready",true);
+        Pass(stage);
+
+        stage="S11 workspace zone boundaries, sterile contact rule, failed save guard and finish";
+        yield return PressButton(Action(ui,"下一步：分区"));
+        Expect(PreopCheck.WorkspacePage.Zones);
+        Check(pre.zoneBoundaryMarkers!=null && pre.zoneBoundaryMarkers.All(m=>m && m.activeSelf),"Zone boundary guides did not display in Guided mode");
+        Capture("op-s11-zones",true);
+
+        Tap("穿戴后自取外围物品"); Expect(PreopCheck.WorkspacePage.Zones);
+        Check(!pre.WorkspaceCompleted && ui.note.text.Contains("分区规则错误"),"Wrong sterile peripheral rule passed");
+
+        elapsed=record.elapsedSeconds; record.elapsedSeconds=-20; prior=record.events.Count;
+        Tap("无菌区外请护士配合"); Expect(PreopCheck.WorkspacePage.Zones);
+        Check(record.events.Count==prior && !pre.WorkspaceCompleted && ui.note.text.Contains("保存失败"),"Failed S11 save advanced completion");
+        record.elapsedSeconds=elapsed;
+        yield return PressButton(Action(ui,"无菌区外请护士配合"));
+        Expect(PreopCheck.WorkspacePage.Finished);
+        Check(pre.WorkspaceCompleted && pre.zoneRuleConfirmed && ActionLabels(ui).SequenceEqual(new[]{"返回大厅复盘"}),"S11 finished state invalid");
+        Capture("op-s11-done",true);
+        var archive=JsonUtility.FromJson<TrainingArchive>(File.ReadAllText(Path.Combine(HallRecords.SaveDirectory,"sessions.json")));
+        var saved=archive.records.Single(r=>r.id==id);
+        Check(saved.status=="进行中" && saved.events.Count(e=>e.step=="S11" && e.kind=="完成")==1
+            && saved.events.Count(e=>e.step=="S11" && e.kind=="流程")==1 && !saved.events.Any(e=>e.step=="S12" || e.step=="S59"),"Incorrect S11 checkpoint on disk");
+        File.AppendAllText(Work+"/intake.txt","\n--- S11\n"+string.Join("\n",saved.events.Where(e=>e.step=="S11").Select(e=>e.step+" "+e.kind+" "+e.message)));
         Pass(stage);
     }
     IEnumerator CheckConsentRefusal()
@@ -1062,13 +1219,14 @@ public sealed class HallRuntimeCheck : MonoBehaviour
             yield return CheckConsent();
             yield return CheckSiteMarking();
             yield return CheckPositioning();
-            stage="S10 return to hall with unfinished status";
+            yield return CheckWorkspace();
+            stage="S11 return to hall with unfinished status";
             Action(FindObjectOfType<ProcedureIntake>(),"返回大厅复盘").onClick.Invoke();
             deadline=Time.realtimeSinceStartup+12f;
             while(SceneManager.GetActiveScene().name!="学习大厅" && Time.realtimeSinceStartup<deadline) yield return null;
             Check(SceneManager.GetActiveScene().name=="学习大厅","Return to hall timed out");
             yield return FindRig();
-            Check(!TrainingSession.Current && hall.detailPage.activeSelf && HallRecords.Records.Last().status=="未完成（返回大厅）" && hall.detailText.text.Contains("已确认俯卧术位暴露合理、双支撑与下身隐私遮盖到位且患者舒适"),"Review lost the S10 record");
+            Check(!TrainingSession.Current && hall.detailPage.activeSelf && HallRecords.Records.Last().status=="未完成（返回大厅）" && hall.detailText.text.Contains("已完成无影灯照明、台高同步调节、双手可达性及工作区分区边界核实"),"Review lost the S11 record");
             Capture("op-review",true); Pass(stage);
             yield return CheckConsentRefusal();
             FinishTests();
