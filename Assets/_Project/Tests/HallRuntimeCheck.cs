@@ -40,7 +40,7 @@ public sealed class HallRuntimeCheck : MonoBehaviour
     void Awake() { startedTime=Time.realtimeSinceStartup; DontDestroyOnLoad(gameObject); Directory.CreateDirectory(Work); File.WriteAllText(Work+"/runtime-progress.txt",""); File.WriteAllText(Work+"/runtime-errors.txt",""); File.WriteAllText(Work+"/runtime-result.txt","RUNNING"); Application.logMessageReceived+=OnLog; }
     void Update()
     {
-        if(!finished && Time.realtimeSinceStartup-startedTime>240)
+        if(!finished && Time.realtimeSinceStartup-startedTime>350)
         {
             File.WriteAllText(Work+"/runtime-result.txt","FAIL timeout at "+stage);
             if(File.Exists(Marker)) File.Delete(Marker);
@@ -1305,6 +1305,66 @@ public sealed class HallRuntimeCheck : MonoBehaviour
         File.AppendAllText(Work+"/intake.txt","\n--- S12\n"+string.Join("\n",saved.events.Where(e=>e.step=="S12").Select(e=>e.step+" "+e.kind+" "+e.message)));
         Pass(stage);
     }
+    void Log(string msg)=>File.AppendAllText(Work+"/prep-debug.txt",msg+"\n");
+    IEnumerator Palm(bool leftHand,Vector3 target)
+    {
+        var hand=leftHand?rig.player.handLeft:rig.player.handRight;
+        var c=leftHand?rig.leftController:rig.rightController;
+        for(int n=0;n<3;n++)
+        {
+            Pose(leftHand,c.position+target-hand.palmTransform.position,c.rotation);
+            yield return new WaitForSeconds(.14f);
+        }
+    }
+    IEnumerator GripPrep(Grabbable item)
+    {
+        var eye=rig.player.headCamera.transform;
+        Pose(false,eye.position+eye.rotation*new Vector3(.18f,-.32f,.32f),eye.rotation);
+        yield return new WaitForSeconds(.3f);
+        var palm=rig.player.handRight.palmTransform;
+        // Move the tracked hand over each real pickup. Keep the item on its physics surface.
+        var c=rig.rightController;
+        var gap=item.GetComponent<BoxCollider>().size.y*.5f+.05f;
+        for(int i=0;i<5;i++)
+        {
+            var delta=Quaternion.FromToRotation(palm.forward,Vector3.down);
+            var p=item.transform.position+Vector3.up*(gap+(i==0?.14f:0));
+            Pose(false,p+delta*(c.position-palm.position),delta*c.rotation);
+            yield return new WaitForSeconds(.12f);
+        }
+        var hand=rig.player.handRight;
+        hand.highlighter.ClearHighlights(); hand.highlighter.UpdateHighlight(true,true);
+        Grip(false,true);
+        float limit=Time.realtimeSinceStartup+2.5f;
+        while(!item.GetHeldBy().Contains(hand) && Time.realtimeSinceStartup<limit) yield return null;
+        Check(hand.holdingObj==item && item.IsHeld(),"Grip failed "+item.name+" obj="+item.transform.position+" palm="+palm.position);
+    }
+    IEnumerator MoveHeld(Grabbable item,Vector3 target,Quaternion rot)
+    {
+        var c=rig.rightController;
+        var origin=item.transform.position;
+        var from=item.transform.rotation;
+        for(int n=1;n<=16 && item.IsHeld();n++)
+        {
+            var t=Mathf.Min(1,n/10f);
+            var delta=Quaternion.Slerp(from,rot,t)*Quaternion.Inverse(item.transform.rotation);
+            Pose(false,Vector3.Lerp(origin,target,t)+delta*(c.position-item.transform.position),delta*c.rotation);
+            yield return new WaitForSeconds(.055f);
+        }
+        Log("Move "+item.name+" to "+target+" actual "+item.transform.position+" held="+item.IsHeld()+" up="+item.transform.up);
+    }
+    IEnumerator Drop(Grabbable item)
+    {
+        var eye=rig.player.headCamera.transform;
+        var ui=FindObjectOfType<ProcedureIntake>();
+        Grip(false,false);
+        yield return new WaitForSeconds(.16f);
+        Log("Release "+item.name+" @"+item.transform.position+" v="+item.body.velocity);
+        Pose(false,eye.position+eye.rotation*new Vector3(.19f,-.26f,.34f),eye.rotation);
+        yield return new WaitForSeconds(.38f);
+        Log("Settled "+item.transform.position+" "+ui.description.text.Replace("\n"," / "));
+    }
+
     IEnumerator CheckPreparation()
     {
         var ui=FindObjectOfType<ProcedureIntake>();
@@ -1315,62 +1375,6 @@ public sealed class HallRuntimeCheck : MonoBehaviour
         void Tap(string label)=>Action(ui,label).onClick.Invoke();
         void Expect(PreopCheck.Stage expected)=>Check(pre.CurrentStage==expected && !ui.Busy,
             "Expected "+expected+" got "+pre.CurrentStage+" "+ui.heading.text+" "+ui.note.text);
-        void Log(string msg)=>File.AppendAllText(Work+"/prep-debug.txt",msg+"\n");
-        IEnumerator Palm(bool leftHand,Vector3 target)
-        {
-            var hand=leftHand?rig.player.handLeft:rig.player.handRight;
-            var c=leftHand?rig.leftController:rig.rightController;
-            for(int n=0;n<3;n++)
-            {
-                Pose(leftHand,c.position+target-hand.palmTransform.position,c.rotation);
-                yield return new WaitForSeconds(.14f);
-            }
-        }
-        IEnumerator GripPrep(Grabbable item)
-        {
-            Pose(false,eye.position+eye.rotation*new Vector3(.18f,-.32f,.32f),eye.rotation);
-            yield return new WaitForSeconds(.3f);
-            var palm=rig.player.handRight.palmTransform;
-            // Move the tracked hand over each real pickup. Keep the item on its physics surface.
-            var c=rig.rightController;
-            var gap=item.GetComponent<BoxCollider>().size.y*.5f+.05f;
-            for(int i=0;i<5;i++)
-            {
-                var delta=Quaternion.FromToRotation(palm.forward,Vector3.down);
-                var p=item.transform.position+Vector3.up*(gap+(i==0?.14f:0));
-                Pose(false,p+delta*(c.position-palm.position),delta*c.rotation);
-                yield return new WaitForSeconds(.12f);
-            }
-            var hand=rig.player.handRight;
-            hand.highlighter.ClearHighlights(); hand.highlighter.UpdateHighlight(true,true);
-            Grip(false,true);
-            float limit=Time.realtimeSinceStartup+2.5f;
-            while(!item.GetHeldBy().Contains(hand) && Time.realtimeSinceStartup<limit) yield return null;
-            Check(hand.holdingObj==item && item.IsHeld(),"Grip failed "+item.name+" obj="+item.transform.position+" palm="+palm.position);
-        }
-        IEnumerator MoveHeld(Grabbable item,Vector3 target,Quaternion rot)
-        {
-            var c=rig.rightController;
-            var origin=item.transform.position;
-            var from=item.transform.rotation;
-            for(int n=1;n<=16 && item.IsHeld();n++)
-            {
-                var t=Mathf.Min(1,n/10f);
-                var delta=Quaternion.Slerp(from,rot,t)*Quaternion.Inverse(item.transform.rotation);
-                Pose(false,Vector3.Lerp(origin,target,t)+delta*(c.position-item.transform.position),delta*c.rotation);
-                yield return new WaitForSeconds(.055f);
-            }
-            Log("Move "+item.name+" to "+target+" actual "+item.transform.position+" held="+item.IsHeld()+" up="+item.transform.up);
-        }
-        IEnumerator Drop(Grabbable item)
-        {
-            Grip(false,false);
-            yield return new WaitForSeconds(.16f);
-            Log("Release "+item.name+" @"+item.transform.position+" v="+item.body.velocity);
-            Pose(false,eye.position+eye.rotation*new Vector3(.19f,-.26f,.34f),eye.rotation);
-            yield return new WaitForSeconds(.38f);
-            Log("Settled "+item.transform.position+" "+ui.description.text.Replace("\n"," / "));
-        }
         stage="S13 entry, flip, reject defective pack, distinct replacement & durable acceptance";
         File.WriteAllText(Work+"/prep-debug.txt","");
         float original=record.elapsedSeconds;
@@ -1527,6 +1531,233 @@ public sealed class HallRuntimeCheck : MonoBehaviour
         Pass(stage);
     }
 
+    IEnumerator CheckOperativeField()
+    {
+        var ui=FindObjectOfType<ProcedureIntake>();
+        var pre=ui.preop;
+        var eye=rig.player.headCamera.transform;
+        var site=pre.operationSiteRoot;
+        var record=TrainingSession.Current.Record;
+        var cfg=ui.field;
+        void Tap(string label)=>Action(ui,label).onClick.Invoke();
+        int Count(string step,string kind)=>record.events.Count(e=>e.step==step && e.kind==kind);
+        void Expect(PreopCheck.Stage s)=>Check(pre.CurrentStage==s && !ui.Busy,
+            "Expected "+s+" got "+pre.CurrentStage+" "+ui.heading.text+" "+ui.note.text);
+        IEnumerator WaitDemo()
+        {
+            float remaining=pre.DemoRemaining;
+            rig.Pause();
+            yield return new WaitForSeconds(.23f);
+            Check(Mathf.Abs(remaining-pre.DemoRemaining)<.05f,"Pause advanced "+pre.CurrentStage);
+            rig.Resume();
+            yield return new WaitForSeconds(remaining+.38f);
+        }
+        IEnumerator MoveTip(Grabbable tool,Vector3 point,Quaternion rotation,bool syringe=false)
+        {
+            Vector3 local=syringe?new Vector3(0,-.076f,0):new Vector3(-.104f,0,0);
+            yield return MoveHeld(tool,point-rotation*local,rotation);
+            Log("Tip "+(syringe?pre.NeedleTip:pre.ForcepsTip)+" target "+point+" "+ui.heading.text+" "+ui.note.text);
+        }
+        void ConfirmAll()
+        {
+            Tap("读回身份"); Tap("读回部位"); Tap("读回术式");
+            Tap("后两项与提交"); Tap("读回局麻效果"); Tap("读回无菌准备");
+        }
+
+        stage="S19 real forceps, no pre-clamp or air progress, two swabs and separate coverage";
+        Check(cfg.Valid && !cfg.pooling && !cfg.testPain && !cfg.injectionPain && !cfg.wrongLabel && !cfg.patientDistress,"Default scenario unsafe");
+        cfg.dryDemoSeconds=cfg.observeDemoSeconds=1.2f;
+        float original=record.elapsedSeconds; record.elapsedSeconds=-10;
+        Tap("继续 S19"); Expect(PreopCheck.Stage.S18); record.elapsedSeconds=original;
+        yield return PressButton(Action(ui,"继续 S19"));
+        yield return new WaitForSeconds(.32f);
+        Expect(PreopCheck.Stage.S19);
+        Tap("核对覆盖"); Expect(PreopCheck.Stage.S19);
+        var tool=pre.Forceps;
+        Log("Start S19 tool "+tool.transform.position+" swab "+pre.SwabHome+" tray "+pre.FieldTray+" site "+site.position);
+        Capture("op-s19-tray",true,lookAt:tool.transform);
+        yield return GripPrep(tool);
+        var down=Quaternion.Euler(0,0,90);
+        var normal=site.rotation*down;
+        yield return MoveTip(tool,pre.SwabHome+Vector3.up*.18f,down);
+        Trigger(true); yield return new WaitForSeconds(.18f);
+        yield return MoveTip(tool,pre.SwabHome,down);
+        Check(!pre.SwabHeld,"Pre-closed jaws acquired swab");
+        Trigger(false); yield return new WaitForSeconds(.18f);
+        for(int group=0;group<2;group++)
+        {
+            if(group==1) yield return MoveTip(tool,pre.SwabHome,down);
+            Trigger(true); yield return new WaitForSeconds(.18f);
+            Check(pre.SwabHeld,"No pinch "+pre.ForcepsTip+" swab "+pre.SwabHome+" "+ui.note.text);
+            yield return MoveTip(tool,pre.WipeTarget+site.up*.13f,normal);
+            Check(pre.Wiped==group*3,"Air sweep counted");
+            for(int j=0;j<3;j++)
+            {
+                var target=pre.WipeTarget+site.up*.011f;
+                yield return MoveTip(tool,target,normal);
+                Check(pre.Wiped==group*3+j+1,"Wipe "+j+" failed @"+pre.ForcepsTip+" vs "+target+" "+ui.note.text);
+                if(j==1 && group==0) Capture("op-s19-wipe",true,focus:site);
+            }
+            yield return MoveTip(tool,pre.ForcepsTip+site.up*.14f,normal);
+            yield return MoveTip(tool,pre.SwabBin,down);
+            Trigger(false); yield return new WaitForSeconds(.16f);
+            Check(pre.SwabsReturned==group+1,"No swab return "+pre.ForcepsTip+" vs "+pre.SwabBin);
+        }
+        yield return MoveHeld(tool,pre.FieldTray+Vector3.up*.092f,Quaternion.identity);
+        yield return Drop(tool);
+        cfg.pooling=true;
+        Tap("核对覆盖"); Expect(PreopCheck.Stage.S20);
+        Check(Count("S19","回收")==2 && Count("S19","完成")==1,"Swab counts");
+        Pass(stage);
+
+        stage="S20 compressed wait, pause, X05 pooling blocks confirmation";
+        Tap("确认干燥"); Expect(PreopCheck.Stage.S20);
+        yield return WaitDemo();
+        Tap("确认干燥"); Expect(PreopCheck.Stage.S20);
+        Capture("op-s20-pool",true);
+        Tap("请护士处理"); Tap("确认干燥"); Expect(PreopCheck.Stage.S20);
+        yield return new WaitForSeconds(1.45f);
+        Check(!cfg.pooling && pre.DemoRemaining==0,"X05 still present");
+        Tap("确认干燥");Expect(PreopCheck.Stage.S21); Pass(stage);
+
+        stage="S21 dropped drape, upside-down block, AutoHand single grip, window and preserved ink";
+        var cloth=pre.FoldedDrape;
+        var priorInk=pre.inkTrail.positionCount;
+        yield return new WaitForSeconds(.25f);
+        cloth.body.position=cloth.transform.position-Vector3.up*.5f;
+        yield return new WaitForSeconds(.18f);
+        Check(!cloth.gameObject.activeSelf && !pre.DrapePlaced,"Dropped drape was not isolated");
+        Tap("请护士换巾");
+        yield return GripPrep(cloth);
+        yield return MoveHeld(cloth,pre.DrapeTarget+site.up*.15f,site.rotation*Quaternion.Euler(180,0,0));
+        yield return MoveHeld(cloth,pre.DrapeTarget,site.rotation*Quaternion.Euler(180,0,0));
+        Check(!pre.DrapePlaced && cloth.IsHeld(),"Inverted fold accepted or lost "+cloth.transform.position);
+        yield return MoveHeld(cloth,pre.DrapeTarget+site.up*.13f,site.rotation);
+        yield return MoveHeld(cloth,pre.DrapeTarget,site.rotation);
+        Grip(false,false);
+        yield return new WaitForSeconds(.35f);
+        Check(pre.DrapePlaced && !cloth.IsHeld() && pre.ExpandedDrape && pre.ExpandedDrape.IsChildOf(site) &&
+            pre.inkTrail.positionCount==priorInk && pre.privacyCoverPlaced,"Drape alignment or earlier cover failed "+ui.heading.text+" "+ui.note.text);
+        yield return Palm(false,eye.position+eye.rotation*new Vector3(.23f,-.26f,.32f));
+        Capture("op-s21-window",true,lookAt:site);
+        Capture("op-s21-opening",true,focus:site);
+        cfg.wrongLabel=true;
+        Tap("确认术区"); Expect(PreopCheck.Stage.S22);Pass(stage);
+
+        stage="S22 reject mismatched label, three readbacks and no early syringe";
+        Tap("读回名称");
+        Check(!pre.LabelVerified && !pre.Syringe && Count("S22","异常")==1,"Wrong agent allowed");
+        Capture("op-s22-label",true);
+        Tap("退回标签"); Tap("读回名称"); Tap("读回浓度"); Tap("读回剂量");
+        Check(!pre.Syringe && Count("S22","读回")==3,"Incomplete label check");
+        Tap("检查并接收"); Expect(PreopCheck.Stage.S23);
+        var syringe=pre.Syringe;
+        Check(pre.LabelVerified && record.events.Any(e=>e.step=="S17" && e.message.Contains(syringe.name)),"Lost S17 ID");
+        Pass(stage);
+
+        stage="S23 sustained on-target trigger, pause, X02 and X13 assistance";
+        yield return GripPrep(syringe);
+        var point=pre.TeachingSpot+site.up*.012f;
+        yield return MoveTip(syringe,point+site.up*.13f,site.rotation,true);
+        Trigger(true); yield return new WaitForSeconds(.35f);
+        Check(pre.PushProgress==0,"Air injection advanced");
+        Trigger(false);yield return new WaitForSeconds(.14f);
+        yield return MoveTip(syringe,point,site.rotation,true);
+        string originalBand=ui.bandName;
+        ui.bandName="模拟腕带冲突";
+        Trigger(true);yield return new WaitForSeconds(.25f);
+        Check(pre.PushProgress==0,"Changed wristband did not disable the held syringe");
+        Trigger(false);ui.bandName=originalBand;yield return new WaitForSeconds(.18f);
+        Trigger(true); yield return new WaitForSeconds(.37f);
+        float progress=pre.PushProgress;
+        Check(progress>0 && progress<1,"No injection at "+pre.NeedleTip+" vs "+point+" "+ui.note.text);
+        rig.Pause();yield return new WaitForSeconds(.27f);
+        Check(Mathf.Abs(progress-pre.PushProgress)<.03f,"Pause advanced plunger");
+        Trigger(false); Grip(false,false);yield return new WaitForSeconds(.1f);
+        rig.Resume(); yield return new WaitForSeconds(.45f);
+        Expect(PreopCheck.Stage.S23);
+        string oldId=syringe.name;
+        Check(!syringe.isGrabbable && ui.heading.text.Contains("X06"),"Released off tray not quarantined "+ui.heading.text);
+        cfg.patientDistress=true;yield return new WaitForSeconds(.18f);
+        Check(pre.PatientPaused,"Patient distress missed");
+        Tap("呼叫指导");Tap("已缓解");
+        Check(!syringe.isGrabbable && ui.heading.text.Contains("X06"),"Team assessment reactivated lost needle");
+        Tap("请护士协助回收");Expect(PreopCheck.Stage.S22);
+        Tap("读回名称");Tap("读回浓度");Tap("读回剂量");Tap("检查并接收");
+        Check(syringe.name!=oldId && pre.PushProgress>=progress-.03f,"Replacement lost ID or progress");
+        cfg.injectionPain=true;
+        yield return GripPrep(syringe);
+        yield return MoveTip(syringe,point,site.rotation,true);
+        Trigger(true); yield return new WaitForSeconds(.55f);
+        Trigger(false); Grip(false,false); yield return new WaitForSeconds(.24f);
+        Check(pre.PatientPaused && !pre.S27Ready && pre.PushProgress<1,"Pain failed to interrupt");
+        Capture("op-s23-stop",true);
+        Tap("呼叫指导");Tap("已缓解");
+        yield return GripPrep(syringe);
+        yield return MoveTip(syringe,point,site.rotation,true);
+        Trigger(true);yield return new WaitForSeconds(.23f);
+        Capture("op-s23-syringe",true,lookAt:site);
+        yield return new WaitForSeconds(1.5f);
+        Trigger(false);yield return new WaitForSeconds(.15f);
+        Expect(PreopCheck.Stage.S24);
+        Check(syringe.IsHeld() && pre.PushProgress==1 && !pre.SyringeDisposed,"Needle custody failed");
+        Pass(stage);
+
+        stage="S24 only release in sharps slot, keep ID and disable pickup";
+        var tray=pre.handoffTableRoot.Find("SM_OPR_Tray_01");
+        Check(tray && !tray.gameObject.activeSelf,"Tray was not cleared for sharps handoff");
+        yield return MoveTip(syringe,point+site.up*.20f,site.rotation,true);
+        yield return MoveTip(syringe,pre.ReturnSlot+Vector3.up*.18f,Quaternion.identity,true);
+        yield return MoveTip(syringe,pre.ReturnSlot+Vector3.up*.042f,Quaternion.identity,true);
+        Check(!pre.SyringeDisposed && syringe.IsHeld(),"Sharps counted while held");
+        Capture("op-s24-slot",true,lookAt:syringe.transform);
+        yield return Drop(syringe);
+        Expect(PreopCheck.Stage.S25);
+        Check(pre.SyringeDisposed && tray.gameObject.activeSelf && !syringe.isGrabbable && !syringe.gameObject.activeSelf &&
+            record.events.Any(e=>e.step=="S24" && e.message.Contains("锐器入口") && e.message.Contains(syringe.name)),"Sharps count invalid");
+        Pass(stage);
+
+        stage="S25 timed observation, actual touch test, patient pain and reassessment";
+        Tap("询问患者");Check(!pre.EffectConfirmed,"Wait skipped");
+        yield return WaitDemo();
+        Tap("询问患者");Check(!pre.EffectConfirmed && !pre.TouchTested,"No touch passed");
+        cfg.testPain=true;
+        yield return Palm(false,point+site.up*.018f);
+        Check(pre.TouchTested,"Touch not detected "+rig.player.handRight.palmTransform.position+" target "+point+" "+ui.note.text);
+        Tap("询问患者"); Check(pre.PatientPaused && !pre.S27Ready,"Pain at testing ignored");
+        yield return Palm(false,eye.position+eye.rotation*new Vector3(.22f,-.22f,.35f));
+        Tap("呼叫指导");Tap("已缓解");
+        Check(!pre.TouchTested && pre.DemoRemaining>0,"Pain recovery skipped retest");
+        yield return new WaitForSeconds(1.55f);
+        yield return Palm(true,point+site.up*.017f);
+        Check(pre.TouchTested,"Left touch failed");
+        yield return Palm(true,eye.position+eye.rotation*new Vector3(-.22f,-.22f,.35f));
+        Tap("询问患者");Capture("op-s25-feedback",true);
+        Tap("确认效果");Expect(PreopCheck.Stage.S26);Pass(stage);
+
+        stage="S26 missing item, write failure, glove invalidation, repeat Time Out, S27 boundary";
+        Tap("后两项与提交");Tap("提交核查");Check(!pre.S27Ready,"Empty checklist passed");
+        Tap("返回前三项");ConfirmAll();
+        original=record.elapsedSeconds; record.elapsedSeconds=-10;
+        Tap("提交核查");Check(!pre.S27Ready,"Failed save unlocked");
+        record.elapsedSeconds=original;Tap("提交核查");
+        Check(pre.S27Ready,"Time Out not accepted "+ui.heading.text+" "+ui.note.text);
+        yield return Palm(false,pre.GloveBoundary+Vector3.up*.038f);
+        Check(!pre.S27Ready && !pre.BothGloved,"Peripheral contact did not revoke");
+        yield return Palm(false,eye.position+eye.rotation*new Vector3(.23f,-.18f,.24f));
+        yield return Palm(false,pre.GloveTarget(1).position);
+        Check(pre.BothGloved && !pre.TimeOutConfirmed,"Replacement skipped fresh Time Out");
+        yield return Palm(false,eye.position+eye.rotation*new Vector3(.2f,-.25f,.36f));
+        ConfirmAll();Tap("提交核查");
+        Check(pre.S27Ready && Count("S26","读回")==10 && Count("S24","完成")==1 && Count("S23","完成")==1,"Count or authorization mismatch");
+        Capture("op-s26",true);
+        var archive=JsonUtility.FromJson<TrainingArchive>(File.ReadAllText(Path.Combine(HallRecords.SaveDirectory,"sessions.json")));
+        var saved=archive.records.Single(r=>r.id==record.id);
+        Check(saved.status=="进行中" && !saved.events.Any(e=>e.step=="S27" || e.step=="S59"),"Wrong case boundary");
+        File.WriteAllLines(Work+"/field.txt",saved.events.Where(e=>string.CompareOrdinal(e.step,"S19")>=0).Select(e=>e.step+" "+e.kind+" "+e.message));
+        Pass(stage);
+    }
+
     IEnumerator CheckConsentRefusal()
     {
         stage="S08 patient refusal safely stops progression, preserves reason and returns";
@@ -1615,14 +1846,16 @@ public sealed class HallRuntimeCheck : MonoBehaviour
             yield return CheckWorkspace();
             yield return CheckSignIn();
             yield return CheckPreparation();
-            stage="S18 return to hall with unfinished status";
+            yield return CheckOperativeField();
+            stage="S26 return to hall with unfinished status";
             Action(FindObjectOfType<ProcedureIntake>(),"返回大厅复盘").onClick.Invoke();
             deadline=Time.realtimeSinceStartup+12f;
             while(SceneManager.GetActiveScene().name!="学习大厅" && Time.realtimeSinceStartup<deadline) yield return null;
             Check(SceneManager.GetActiveScene().name=="学习大厅","Return to hall timed out");
             yield return FindRig();
             Check(!TrainingSession.Current && hall.detailPage.activeSelf && HallRecords.Records.Last().status=="未完成（返回大厅）"
-                && hall.detailText.text.Contains("已完成麻醉前首次团队核查（Sign In）") && hall.detailText.text.Contains("已比对 S07"),"Review lost the S12/S18 record");
+                && hall.detailText.text.Contains("已完成麻醉前首次团队核查（Sign In）") && hall.detailText.text.Contains("已比对 S07")
+                && hall.detailText.text.Contains("切开前团队暂停"),"Review lost the S12/S18/S26 record");
             Capture("op-review",true); Pass(stage);
             yield return CheckConsentRefusal();
             FinishTests();

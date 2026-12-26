@@ -238,7 +238,7 @@ namespace ShuQi.VR
         {
             if(signInConfirmed==null || index<0 || index>=signInConfirmed.Length) return;
             signInConfirmed[index]=false;
-            if(InPreparation) { SuspendPreparation(); return; }
+            if(InPreparation || InField) { SuspendPreparation(); return; }
             SyncSignInPrerequisites(true,SignInTitles[index]+"（"+reason+"）");
         }
 

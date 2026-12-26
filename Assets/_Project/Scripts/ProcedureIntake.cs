@@ -18,6 +18,9 @@ namespace ShuQi.VR
         public string bandName="林安", bandBirthDate="1988-06-12";
         public string plannedProcedure="浅表脂肪瘤切除术", plannedSite="上背部";
         public string statedProcedure="浅表脂肪瘤切除术", statedSite="上背部";
+        [Header("S19–S26 教学配置 · 待医学审核")]
+        public Mesh forcepsTrainingMesh;
+        public FieldScenario field=new FieldScenario();
         [Header("手柄、站位与角色")]
         public HallRigUI rig;
         public Transform chartStand, bedsideStand, bedsidePanel, nurseHead, band;

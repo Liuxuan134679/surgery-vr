@@ -94,7 +94,7 @@ namespace ShuQi.VR
                 countBench??=new PreparationBench(instrumentCartRoot,intake,prepMaterial);
                 stand=countBench.stand;
             }
-            else stand=next==Stage.S18 || next==Stage.S12?intake.bedsideStand:preparationStand;
+            else stand=next>=Stage.S18 || next==Stage.S12?intake.bedsideStand:preparationStand;
             if(stand==intake.bedsideStand)
             {
                 center=intake.bedsidePanel.position;
@@ -113,10 +113,11 @@ namespace ShuQi.VR
             {
                 yield return intake.MoveTo(stand,center,rot,()=>{
                     CurrentStage=next;
-                    if(bedsideBoard) bedsideBoard.gameObject.SetActive(next==Stage.S12 || next==Stage.S18);
+                    if(bedsideBoard) bedsideBoard.gameObject.SetActive(next==Stage.S12 || next>=Stage.S18);
                     if(preparationGuideBoard) preparationGuideBoard.gameObject.SetActive(next==Stage.S12);
                     arrived();
-                    if(next!=Stage.S12) ShowPreparation();
+                    if(InField) ShowField();
+                    else if(next!=Stage.S12) ShowPreparation();
                 });
                 movingPrep=false;
             }
@@ -171,6 +172,7 @@ namespace ShuQi.VR
         {
             if(suspendedPrep) return;
             suspendedPrep=true;
+            if(InField) RevokeTimeOut();
             resumeStage=CurrentStage;
             PreparationAreaUnlocked=SignInCompleted=false;
             if(preparationReadyBeacon) preparationReadyBeacon.SetActive(false);
@@ -255,7 +257,12 @@ namespace ShuQi.VR
                     ChooseCount(option);
                     break;
                 case Stage.S18:
-                    if(ProductAccepted) { intake.rig.ReturnToHall(); return; }
+                    if(ProductAccepted)
+                    {
+                        if(option==0) BeginField();
+                        else intake.rig.ReturnToHall();
+                        return;
+                    }
                     if(!BothGloved || !CountConfirmed) return;
                     if(option==1)
                     {
@@ -373,6 +380,13 @@ namespace ShuQi.VR
                 if(pair)
                 {
                     GlovesReady=true;
+                    if(CurrentStage==Stage.S26)
+                    {
+                        gloveArea.gameObject.SetActive(false);
+                        gloveBoundary.gameObject.SetActive(true);
+                        ShowField();
+                        return;
+                    }
                     if(CurrentStage==Stage.S17)
                     {
                         gloveArea.gameObject.SetActive(false);
@@ -424,8 +438,8 @@ namespace ShuQi.VR
                     if(ProductAccepted)
                     {
                         intake.Content("准备与初次清点完成",
-                            "护士    「本轮用品已核对并接收。」\n初次清点    "+Counted+" / "+ledger.Length+" 件      双手已换套\n下一步    S19 术区皮肤消毒（尚未接入）",
-                            "当前病例尚未完成。返回大厅查看本轮记录。","返回大厅复盘");
+                            "护士    「本轮用品已核对并接收。」\n初次清点    "+Counted+" / "+ledger.Length+" 件      双手已换套\n下一步    S19 术区皮肤消毒",
+                            "保持站位，护士将把清点过的镊子送到床旁。","继续 S19 术区准备","返回大厅复盘");
                         return;
                     }
                     string history=cards[0].abnormal?(cards[0].reviewed?"有异常，已复核":"待复核"):"未报告异常";

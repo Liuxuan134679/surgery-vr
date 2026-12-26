@@ -1937,6 +1937,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   assessmentComplete: 1
+  forcepsTrainingMesh: {fileID: 4300000, guid: 8c633670a4a8a7c4eafa4e1174a5342e, type: 2}
   patientName: "\u6797\u5B89"
   birthDate: 1988-06-12
   bandName: "\u6797\u5B89"

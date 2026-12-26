@@ -593,6 +593,10 @@ namespace ShuQi.Editor
                         var intakeObj=Find(scene,"ProcedureIntake");
                         Require(intakeObj,"ProcedureIntake missing");
                         var intake=intakeObj.GetComponent<ProcedureIntake>();
+                        Require(intake && intake.forcepsTrainingMesh && intake.forcepsTrainingMesh.blendShapeCount>0,"S19 forceps jaws missing");
+                        Require(intake.field!=null && intake.field.Valid,"Invalid S19–S26 teaching settings");
+                        foreach(string id in new[]{"SharpsSlot","SharpsLid","SharpsContainer_PrimitivePlaceholder","Syringe_PrimitivePlaceholder","Plunger","Needle"})
+                            Require(Find(scene,id),"Missing operative prop "+id);
                         Require(intake && intake.rig && intake.panel && intake.band && intake.wristButton && intake.actions!=null && intake.actions.Length>=3,"ProcedureIntake references incomplete");
                         if(intake.preop)
                         {

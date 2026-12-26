@@ -35,6 +35,7 @@ namespace ShuQi.Editor
                 var go=new GameObject("ProcedureIntake");
                 go.transform.SetParent(root,false);
                 var intake=go.AddComponent<ProcedureIntake>();
+                intake.forcepsTrainingMesh=AssetDatabase.LoadAssetAtPath<Mesh>("Assets/_Project/art/LearningHall/ForcepsJaws.asset");
                 intake.preop=go.AddComponent<PreopCheck>();
                 intake.rig=Find("QuestRig").GetComponentInChildren<HallRigUI>();
                 // Do not let AutoHand step up onto the low blockers under furniture.
