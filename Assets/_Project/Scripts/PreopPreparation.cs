@@ -82,14 +82,15 @@ namespace ShuQi.VR
         }
 
         // 仅在淡出成功、双手为空时交接站位。记录失败留在原页面。
-        void Travel(Stage next,Action arrived,bool toCart=false)
+        void Travel(Stage next,Action arrived,bool toCart=false,Transform destination=null)
         {
             if(movingPrep || intake.Busy) return;
             if(HandsHoldingAnything()) { intake.Notice("请先放下手中物品，再切换站位。",true); return; }
             Transform stand;
             Vector3 center;
             Quaternion rot;
-            if(next==Stage.S17 || toCart)
+            if(destination) stand=destination;
+            else if(next==Stage.S17 || toCart)
             {
                 countBench??=new PreparationBench(instrumentCartRoot,intake,prepMaterial);
                 stand=countBench.stand;
@@ -103,10 +104,13 @@ namespace ShuQi.VR
             else
             {
                 rot=stand.rotation;
-                center=stand.position+rot*new Vector3(0,1.51f,1.10f);
+                // 手卫生位避开水池挡板，离室位避开门板。
+                center=stand.position+rot*new Vector3(0,stand==intake.hygieneStand?1.66f:1.51f,stand==intake.exitStand?.80f:1.10f);
             }
             string step=next==Stage.Gloves?"S16":next.ToString();
-            if(!intake.Record(step,"前往"+(stand==preparationStand?"备物台":stand==intake.bedsideStand?"床旁":"器械台"),"流程")) return;
+            string place=stand==preparationStand?"备物台":stand==intake.bedsideStand?"床旁":
+                stand==intake.hygieneStand?"手卫生位":stand==intake.chartStand?"病历位":stand==intake.exitStand?"离室位":"器械台";
+            if(!intake.Record(step,"前往"+place,"流程")) return;
             movingPrep=true;
             StartCoroutine(FinishMove());
             IEnumerator FinishMove()
@@ -115,8 +119,9 @@ namespace ShuQi.VR
                     CurrentStage=next;
                     if(bedsideBoard) bedsideBoard.gameObject.SetActive(stand==intake.bedsideStand);
                     if(preparationGuideBoard) preparationGuideBoard.gameObject.SetActive(next==Stage.S12);
-                    arrived();
-                    if(InClosure) ShowClosure();
+                    arrived?.Invoke();
+                    if(InPost) ShowPost();
+                    else if(InClosure) ShowClosure();
                     else if(InExcision) ShowExcision();
                     else if(InField) ShowField();
                     else if(next!=Stage.S12) ShowPreparation();

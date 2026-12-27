@@ -98,7 +98,7 @@ namespace ShuQi.VR
                 firstGauze.gameObject.activeSelf || gauze.gameObject.activeSelf || gauze.name!=ledger[6].id) return "两块纱布回收记录不符";
             if(!Forceps || Forceps.name!=ledger[2].id || Forceps.gameObject.activeSelf) return "镊子未交回";
             if(rinsed && (!irrigator || irrigator.gameObject.activeSelf || !ids.Contains(irrigator.name))) return "示教冲洗器去向不明";
-            if(FinalCheck)
+            if(FinalCheck || InPost)
             {
                 if(!countedBefore || string.IsNullOrEmpty(firstSnapshot) || !AllStitchesValid || inspected!=7 || currentFault!=EdgeFault.None)
                     return "创缘检查或针位未完成";
@@ -150,7 +150,13 @@ namespace ShuQi.VR
             }
             CheckAudit();
             if(CountBlocked || AuditProblem()!=null) return;
-            if(FinalCheck && finalCounted) { intake.rig.ReturnToHall(); return; }
+            if(FinalCheck && finalCounted)
+            {
+                if(option==1) intake.rig.ReturnToHall();
+                else if(S48Ready) GoPost(Stage.S48,intake.bedsideStand,StartAftercare);
+                else intake.Notice("最终清点条件已改变，请先复核。",true);
+                return;
+            }
             if(!FinalCheck && countedBefore)
             {
                 Travel(Stage.S40,()=>{
@@ -199,7 +205,7 @@ namespace ShuQi.VR
             }
             if(FinalCheck && finalCounted)
             {
-                intake.Content("最终清点已确认","护士    「器械、耗材和锐器记录一致。」\n下一步 S48 术后处理尚未开放。","本轮保留未完成记录。","返回大厅复盘");
+                intake.Content("最终清点已确认","护士    「器械、耗材和锐器记录一致。」\n下一步 S48 清洁与观察。","空手回床旁，或保留未完成记录。","继续 S48","返回大厅复盘");
                 return;
             }
             if(!FinalCheck && countedBefore)

@@ -45,6 +45,8 @@ namespace ShuQi.Editor
                 intake.rig.player.groundLayerMask=LayerMask.GetMask("TeleportFloor");
                 PrefabUtility.RecordPrefabInstancePropertyModifications(intake.rig.player);
                 intake.chartStand=Find("Spawn_Chart");
+                intake.hygieneStand=Find("Spawn_HandHygiene");
+                intake.exitStand=Find("Spawn_Exit");
                 intake.bedsideStand=Find("Spawn_Operator");
                 Find("QuestRig").SetPositionAndRotation(intake.chartStand.position,intake.chartStand.rotation);
                 intake.nurseHead=Find("Nurse_PrimitivePlaceholder").Find("Head");

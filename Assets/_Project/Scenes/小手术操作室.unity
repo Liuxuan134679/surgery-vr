@@ -1954,6 +1954,16 @@ MonoBehaviour:
     finalCount: 0
     edgeFault: 0
     faultPosition: 2
+  postop:
+    countConflict: 0
+    specimenConflict: 0
+    distressAtRecovery: 0
+    distressAtTeachBack: 0
+    distressAtExit: 0
+    unresolved: 0
+    missingTeachBack: 0
+  hygieneStand: {fileID: 984411358}
+  exitStand: {fileID: 206064756}
   patientName: "\u6797\u5B89"
   birthDate: 1988-06-12
   bandName: "\u6797\u5B89"

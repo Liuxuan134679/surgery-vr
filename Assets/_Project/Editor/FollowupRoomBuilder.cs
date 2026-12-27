@@ -113,6 +113,7 @@ namespace ShuQi.Editor
             pale=Mat("Pale",new Color(.71f,.87f,.85f));white=Mat("White",new Color(.94f,.97f,.96f));
             metal=Mat("Metal",new Color(.48f,.56f,.58f));skin=Mat("PatientNeutral",new Color(.72f,.68f,.59f));cloth=Mat("PatientClothing",new Color(.19f,.39f,.42f));
             var root=new GameObject("FollowupRoomRoot");
+            root.AddComponent<ShuQi.VR.FollowupVisit>();
             var shell=CloneHallShell(root.transform,scene);
 
             var desk=Group(root.transform,"A_ConsultationDesk_ReportArea");
@@ -251,7 +252,8 @@ namespace ShuQi.Editor
             var renderers=objects.Where(o=>o.activeInHierarchy).SelectMany(o=>o.GetComponents<Renderer>()).ToArray();
             Require(renderers.All(r=>r.sharedMaterials.All(m=>m&&m.shader&&m.shader.name!="Hidden/InternalErrorShader")),"Invalid scene material or shader");
             foreach(string name in new[]{"Spawn_Followup","Spawn_BackReview","SimulatedPathologyReport","Patient_PrimitivePlaceholder","FollowupCanvas"})Require(objects.Any(o=>o.name==name),"Missing follow-up zone: "+name);
-            File.WriteAllText(Reports+"/scene-validation.txt","PASS\nScene: "+ScenePath+"\nActive renderers: "+renderers.Length+"\nActive XR cameras: 1\nMissing scripts: 0\nScope: S59 scene and static UI layout; interaction and clinical content pending.\nQuest 3 hardware: NOT TESTED\n");
+            Require(objects.Count(o=>o.GetComponent<ShuQi.VR.FollowupVisit>())==1,"Expected one S59 controller");
+            File.WriteAllText(Reports+"/scene-validation.txt","PASS\nScene: "+ScenePath+"\nActive renderers: "+renderers.Length+"\nActive XR cameras: 1\nMissing scripts: 0\nScope: S59 layout and controller. Run BatchChecks.Procedure for interactions.\nQuest 3 hardware: NOT TESTED\n");
         }
         static void ExportViews(Scene scene,Transform shell)
         {

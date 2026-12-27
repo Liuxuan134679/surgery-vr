@@ -37,7 +37,8 @@ namespace ShuQi.VR
     {
         public enum Stage { None, S07, S08, S09, S10, S11, S12, S13, S14, Gloves, S17, S18, S19, S20, S21, S22, S23, S24, S25, S26,
             S27, S28, S29, S30, S31, S32, S33, S34, S35, S36, S37, S38,
-            S39, S40, S41, S42, S43, S44, S45, S46, S47 }
+            S39, S40, S41, S42, S43, S44, S45, S46, S47,
+            S48, S49, S50, S51, S52, S53, S54, S55, S56, S57, S58 }
         public enum Page { Menu, Answer, Review, Finished }
         public Stage CurrentStage { get; private set; }
         public Page Current { get; private set; }
@@ -108,6 +109,7 @@ namespace ShuQi.VR
             if(InField) UpdateField();
             else if(InExcision) UpdateExcision();
             else if(InClosure) UpdateClosure();
+            else if(InPost) UpdatePost();
         }
 
         void SyncAll()
@@ -147,6 +149,7 @@ namespace ShuQi.VR
             if(InField) { ChooseField(option); return; }
             if(InExcision) { ChooseExcision(option); return; }
             if(InClosure) { ChooseClosure(option); return; }
+            if(InPost) { ChoosePost(option); return; }
             if(CurrentStage==Stage.S08) { ChooseConsent(option); return; }
             if(CurrentStage==Stage.S09) { ChooseSiteMark(option); return; }
             if(CurrentStage==Stage.S10) { ChoosePositioning(option); return; }

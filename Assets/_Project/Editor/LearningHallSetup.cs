@@ -588,11 +588,23 @@ namespace ShuQi.Editor
                         foreach(string required in new[]{"ModeGuided","ModeIndependent","StartSurgery","OpenCase","OpenCalibration","OpenPractice","OpenReview","StartPractice","ResetTools","DetailBack","RetryFullCase"})
                             Require(buttons.Count(b=>b.name==required)==1,"Hall button missing or duplicated: "+required);
                     }
+                    if(name=="复诊室")
+                    {
+                        var root=Find(scene,"FollowupRoomRoot");
+                        Require(root && root.GetComponent<FollowupVisit>(),"Missing S59 controller");
+                        foreach(string id in new[]{"Spawn_Followup","Spawn_BackReview","FollowupCanvas","SimulatedPathologyReport",
+                            "ActionCard_0","ActionCard_1","ActionCard_2","ActionLabel_0","ActionLabel_1","ActionLabel_2",
+                            "CarePlanLabel","ExaminationLabel","ReportFields","PostopPatch_PrimitivePlaceholder","WoundReviewMarker"})
+                            Require(Find(scene,id),"Missing followup item "+id);
+                    }
                     if(name=="小手术操作室")
                     {
                         var intakeObj=Find(scene,"ProcedureIntake");
                         Require(intakeObj,"ProcedureIntake missing");
                         var intake=intakeObj.GetComponent<ProcedureIntake>();
+                        Require(intake && intake.postop!=null && intake.hygieneStand && intake.exitStand && intake.chartStand &&
+                            intake.hygieneStand.name=="Spawn_HandHygiene" && intake.exitStand.name=="Spawn_Exit" &&
+                            intake.chartStand.name=="Spawn_Chart","Missing or mismatched S48–S58 stations");
                         Require(intake && intake.forcepsTrainingMesh && intake.forcepsTrainingMesh.blendShapeCount>0,"S19 forceps jaws missing");
                         Require(intake.field!=null && intake.field.Valid,"Invalid S19–S26 teaching settings");
                         Require(intake.excision!=null && intake.contactRing && PreopCheck.ValidStages(intake.excisionStages),"S27–S38 stage prefab incomplete");

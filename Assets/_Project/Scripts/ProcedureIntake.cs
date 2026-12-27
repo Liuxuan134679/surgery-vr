@@ -28,6 +28,9 @@ namespace ShuQi.VR
         [Header("S39–S47 单手关闭示教 · 待医学审核")]
         public Mesh scissorsTrainingMesh;
         public ClosureScenario closure=new ClosureScenario();
+        [Header("S48–S58 术后交接 · 待医学审核")]
+        public PostopScenario postop=new PostopScenario();
+        public Transform hygieneStand,exitStand;
         [Header("手柄、站位与角色")]
         public HallRigUI rig;
         public Transform chartStand, bedsideStand, bedsidePanel, nurseHead, band;

@@ -7,7 +7,7 @@ namespace ShuQi.Editor
 {
     // 命令行回归入口（仅在独立工程副本中使用）：
     // Unity.exe -batchmode -projectPath <副本> -buildTarget Android -executeMethod ShuQi.Editor.BatchChecks.Procedure -logFile <日志>
-    // Procedure 只跑大厅 → S05–S07 引导入场；Full 跑完整回归。结束后按结果退出，0 为通过。
+    // Procedure 从大厅经 S05–S59 返回复盘。Full 检查大厅专项、独立入场与复诊预览。
     [InitializeOnLoad]
     public static class BatchChecks
     {
@@ -19,7 +19,7 @@ namespace ShuQi.Editor
 
         static BatchChecks()
         {
-            if(Application.isBatchMode && File.Exists(Pending)) { deadline=EditorApplication.timeSinceStartup+600; EditorApplication.update+=Poll; }
+            if(Application.isBatchMode && File.Exists(Pending)) { deadline=EditorApplication.timeSinceStartup+800; EditorApplication.update+=Poll; }
         }
 
         public static void Procedure()=>Run("procedure");
@@ -38,7 +38,7 @@ namespace ShuQi.Editor
             File.WriteAllText(Result,"RUNNING");
             File.WriteAllText(Marker,marker);
             File.WriteAllText(Pending,marker);
-            deadline=EditorApplication.timeSinceStartup+600;
+            deadline=EditorApplication.timeSinceStartup+800;
             EditorApplication.update-=Poll; EditorApplication.update+=Poll;
             EditorApplication.isPlaying=true;
         }

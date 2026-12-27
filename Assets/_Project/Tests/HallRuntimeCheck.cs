@@ -16,7 +16,7 @@ using UnityEngine.UI;
 using UnityEngine.XR.Interaction.Toolkit.Inputs.Simulation;
 
 [DefaultExecutionOrder(12000)]
-public sealed class HallRuntimeCheck : MonoBehaviour
+public sealed partial class HallRuntimeCheck : MonoBehaviour
 {
     static readonly string Work=Path.GetFullPath("Temp/LearningHallChecks");
     const string Marker="Temp/HallRuntimeCheck.active";
@@ -28,6 +28,7 @@ public sealed class HallRuntimeCheck : MonoBehaviour
     LearningHallController hall;
     readonly List<string> passed=new List<string>(), errors=new List<string>();
     HallProgress oldProgress;
+    InputSettings oldInputSettings;
     List<TrainingRecord> oldRecords;
     string stage="initialization";
     bool finished;
@@ -40,7 +41,7 @@ public sealed class HallRuntimeCheck : MonoBehaviour
     void Awake() { startedTime=Time.realtimeSinceStartup; DontDestroyOnLoad(gameObject); Directory.CreateDirectory(Work); File.WriteAllText(Work+"/runtime-progress.txt",""); File.WriteAllText(Work+"/runtime-errors.txt",""); File.WriteAllText(Work+"/runtime-result.txt","RUNNING"); Application.logMessageReceived+=OnLog; }
     void Update()
     {
-        if(!finished && Time.realtimeSinceStartup-startedTime>550)
+        if(!finished && Time.realtimeSinceStartup-startedTime>740)
         {
             File.WriteAllText(Work+"/runtime-result.txt","FAIL timeout at "+stage);
             if(File.Exists(Marker)) File.Delete(Marker);
@@ -1324,7 +1325,7 @@ public sealed class HallRuntimeCheck : MonoBehaviour
         var palm=rig.player.handRight.palmTransform;
         // Move the tracked hand over each real pickup. Keep the item on its physics surface.
         var c=rig.rightController;
-        var gap=item.GetComponent<BoxCollider>().size.y*.5f+.05f;
+        var gap=item.GetComponent<BoxCollider>().size.y*Mathf.Abs(item.transform.lossyScale.y)*.5f+.05f;
         for(int i=0;i<5;i++)
         {
             var delta=Quaternion.FromToRotation(palm.forward,Vector3.down);
@@ -2211,7 +2212,8 @@ public sealed class HallRuntimeCheck : MonoBehaviour
         HallRecords.Load(); oldProgress=JsonUtility.FromJson<HallProgress>(JsonUtility.ToJson(HallRecords.Progress)); oldRecords=new List<TrainingRecord>(HallRecords.Records);
         if(Application.isBatchMode)
         {
-            var settings=Instantiate(InputSystem.settings);
+            oldInputSettings=InputSystem.settings;
+            var settings=Instantiate(oldInputSettings);
             settings.editorInputBehaviorInPlayMode=InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView;
             settings.backgroundBehavior=InputSettings.BackgroundBehavior.IgnoreFocus;
             InputSystem.settings=settings;
@@ -2249,15 +2251,18 @@ public sealed class HallRuntimeCheck : MonoBehaviour
             yield return CheckOperativeField();
             yield return CheckExcision();
             yield return CheckClosure();
-            stage="S47 return to hall with unfinished status";
-            Action(FindObjectOfType<ProcedureIntake>(),"返回大厅复盘").onClick.Invoke();
+            var caseId=TrainingSession.Current.Record.id;
+            yield return CheckPost();
+            stage="S59 complete case review in hall";
             deadline=Time.realtimeSinceStartup+12f;
             while(SceneManager.GetActiveScene().name!="学习大厅" && Time.realtimeSinceStartup<deadline) yield return null;
             Check(SceneManager.GetActiveScene().name=="学习大厅","Return to hall timed out");
             yield return FindRig();
             var blocks=hall.detailText.GetComponentsInChildren<Text>();
             var review=string.Concat(blocks.Select(b=>b.text));
-            Check(!TrainingSession.Current && hall.detailPage.activeSelf && HallRecords.Records.Last().status=="未完成（返回大厅）"
+            Check(!TrainingSession.Current && hall.detailPage.activeSelf && HallRecords.Records.Last().status=="已完成"
+                && HallRecords.Records.Last().id==caseId
+                && review.Contains("背部示教标记") && review.Contains("离室交接")
                 && review.Contains("已完成麻醉前首次团队核查（Sign In）") && review.Contains("已比对 S07")
                 && review.Contains("切开前团队暂停") && review.Contains("创腔评估已确认")
                 && review.Contains("最终清点一致"),"Review lost procedure steps");
@@ -2384,11 +2389,17 @@ public sealed class HallRuntimeCheck : MonoBehaviour
         Check(!HallRecords.Records.Last().events.Any(e=>e.step=="S07"),"Returning from S06 wrote S07");
         Check(hall.detailText.text.Contains("真实事件接口检查"),"Review did not display actual event"); Pass(stage);
         Capture("review");
-        stage="followup return and completion API";
-        var complete=TrainingSession.Begin("引导学习"); complete.AddEvent("S59","自动验证：流程控制器提交完成","验证"); Check(complete.Complete(),"Completion API failed");
-        yield return SceneManager.LoadSceneAsync("复诊室"); yield return FindRig(); complete.ReturnToHall();
+        stage="direct followup scene cannot grant credit without handoff";
+        var complete=TrainingSession.Begin("引导学习");
+        Check(!complete.Complete() && !complete.LoadFollowup(),"Empty session was accepted");
+        yield return SceneManager.LoadSceneAsync("复诊室");
+        yield return FindRig();
+        yield return new WaitForSeconds(.7f);
+        var preview=FindObjectOfType<FollowupVisit>();
+        Check(preview && !complete.Complete() && !complete.Record.events.Any(e=>e.step=="S59"),"Preview granted credit");
+        yield return PressButton(preview.transform.Find("FollowupBriefingPanel_LayoutPlaceholder/FollowupCanvas/ActionCard_0").GetComponent<Button>());
         while(SceneManager.GetActiveScene().name!="学习大厅") yield return null;
-        yield return FindRig(); yield return new WaitForSeconds(.2f); Check(HallRecords.Records.Last().status=="已完成","Completed status was lost"); Pass(stage);
+        yield return FindRig(); yield return new WaitForSeconds(.2f); Check(HallRecords.Records.Last().status=="未完成（返回大厅）","Missing incomplete status"); Pass(stage);
         FinishTests();
     }
     void FinishTests()
@@ -2403,6 +2414,13 @@ public sealed class HallRuntimeCheck : MonoBehaviour
     }
     void Restore()
     {
+        // The batch-only settings clone is destroyed on play-mode exit. Give the
+        // Input System its original object back before it restores editor state.
+        if(oldInputSettings)
+        {
+            InputSystem.settings=oldInputSettings;
+            oldInputSettings=null;
+        }
         if(oldProgress==null) return;
         typeof(HallRecords).GetProperty("Progress").SetValue(null,oldProgress);
         HallRecords.Records.Clear(); HallRecords.Records.AddRange(oldRecords);
