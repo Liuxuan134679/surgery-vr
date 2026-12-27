@@ -172,6 +172,7 @@ namespace ShuQi.VR
             {
                 string newId=PackId+"-"+(Counted+1).ToString("00")+"-"+(pending.revision+1);
                 if(!intake.Record("S17","隔离 "+pending.id+"，护士补发 "+newId+" "+pending.name,"纠正")) return;
+                Isolate(pending);
                 pending.revision++;
                 Offer(pending);
                 ShowCount();

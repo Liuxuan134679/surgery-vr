@@ -1947,6 +1947,13 @@ MonoBehaviour:
     persistentBleeding: 0
     residual: 0
     wrongSpecimenLabel: 0
+  scissorsTrainingMesh: {fileID: 4300000, guid: 90dd8ef3afd61574987f474af4b5cdc4, type: 2}
+  closure:
+    deepLayer: 0
+    beforeCount: 0
+    finalCount: 0
+    edgeFault: 0
+    faultPosition: 2
   patientName: "\u6797\u5B89"
   birthDate: 1988-06-12
   bandName: "\u6797\u5B89"

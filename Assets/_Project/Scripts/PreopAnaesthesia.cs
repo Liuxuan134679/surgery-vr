@@ -234,6 +234,7 @@ namespace ShuQi.VR
                 {
                     string next=Syringe.name+"R";
                     if(!intake.Record("S23","X06 护士隔离回收 "+Syringe.name+"，更换 "+next+"，保留已记录进度并重新核对","纠正")) return;
+                    Isolate(ledger[8]);
                     ledger[8].id=ledger[8].item.name=next;
                     Syringe.gameObject.SetActive(false);
                     syringeLost=LabelVerified=false;

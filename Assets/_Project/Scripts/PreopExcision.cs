@@ -190,6 +190,7 @@ namespace ShuQi.VR
         void Renew(int index)
         {
             var row=ledger[index];
+            Isolate(row);
             row.item.name=row.id+="R";
             if(index==2) Forceps.name=row.id;
             if(index==6) gauze.name=row.id;
@@ -210,7 +211,12 @@ namespace ShuQi.VR
             if(HandsHoldingAnything()) { intake.Notice("请先把器械放回台面。",true); return; }
             if(CurrentStage==Stage.S27) { ChooseAssembly(); return; }
             if(CurrentStage==Stage.S36) { ChooseSpecimen(option); return; }
-            if(CurrentStage==Stage.S38 && S39Ready) { intake.rig.ReturnToHall(); return; }
+            if(CurrentStage==Stage.S38 && cavityChecked)
+            {
+                if(option==1) intake.rig.ReturnToHall();
+                else BeginRecount();
+                return;
+            }
             if(ActiveTool && (!AtBedToolHome || ActiveTool.body.velocity.sqrMagnitude>.01f))
             { intake.Notice("请把器械放回床旁台，等待放稳。",true); return; }
             if(CurrentStage==Stage.S29 || CurrentStage==Stage.S37 || CurrentStage==Stage.S38)

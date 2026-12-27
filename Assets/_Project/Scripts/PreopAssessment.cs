@@ -28,6 +28,8 @@ namespace ShuQi.VR
             }
             if(CurrentStage==Stage.S37)
             {
+                firstGauze=gauze;
+                firstGauzeId=ledger[6].id;
                 ledger[6].id+="-2";
                 ledger[6].item.name=ledger[6].id;
             }
@@ -145,7 +147,7 @@ namespace ShuQi.VR
             {
                 MarkContact(Case.rinse && initialCheck && !rinsed);
                 if(cavityChecked)
-                    intake.Content("关闭前准备已完成","护士    「下一步 S39 关闭前清点。」\n本轮未结束，返回大厅保留操作记录。","尚未开放关闭操作。","返回大厅复盘");
+                    intake.Content("关闭前准备已完成","护士    「下一步 S39 关闭前清点。」\n请到器械台逐件核对编号和去向。","空手换位。","继续 S39","返回大厅复盘");
                 else
                     intake.Content("创腔评估",!initialCheck?"复核创腔、视野和材料去向。\n标本已交接，纱布已收回。":
                         Case.rinse?(rinsed?"请交回冲洗器，重新检查创腔。":"使用蓝色示教冲洗器，对准标记后扣扳机。"):"本例冲洗不适用，请确认检查结果。",

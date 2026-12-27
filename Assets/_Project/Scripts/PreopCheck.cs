@@ -36,7 +36,8 @@ namespace ShuQi.VR
     public sealed partial class PreopCheck : MonoBehaviour
     {
         public enum Stage { None, S07, S08, S09, S10, S11, S12, S13, S14, Gloves, S17, S18, S19, S20, S21, S22, S23, S24, S25, S26,
-            S27, S28, S29, S30, S31, S32, S33, S34, S35, S36, S37, S38 }
+            S27, S28, S29, S30, S31, S32, S33, S34, S35, S36, S37, S38,
+            S39, S40, S41, S42, S43, S44, S45, S46, S47 }
         public enum Page { Menu, Answer, Review, Finished }
         public Stage CurrentStage { get; private set; }
         public Page Current { get; private set; }
@@ -106,6 +107,7 @@ namespace ShuQi.VR
             if(InPreparation) UpdatePreparation();
             if(InField) UpdateField();
             else if(InExcision) UpdateExcision();
+            else if(InClosure) UpdateClosure();
         }
 
         void SyncAll()
@@ -144,6 +146,7 @@ namespace ShuQi.VR
             if(InPreparation || suspendedPrep) { ChoosePreparation(option); return; }
             if(InField) { ChooseField(option); return; }
             if(InExcision) { ChooseExcision(option); return; }
+            if(InClosure) { ChooseClosure(option); return; }
             if(CurrentStage==Stage.S08) { ChooseConsent(option); return; }
             if(CurrentStage==Stage.S09) { ChooseSiteMark(option); return; }
             if(CurrentStage==Stage.S10) { ChoosePositioning(option); return; }

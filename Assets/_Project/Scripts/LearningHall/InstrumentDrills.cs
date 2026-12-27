@@ -150,10 +150,10 @@ namespace ShuQi.VR
         }
         // Both meshes point along local -X. Their centres and blade extents come from the LOD0 meshes.
         public Vector3 PinchPoint => hall.tools[1].jaws.transform.TransformPoint(-.104f,.00746f,-.00028f);
-        bool InBlades(Transform jaws)
+        internal static bool InBlades(Transform jaws,Vector3 position,Vector3 direction)
         {
-            Vector3 mark=jaws.InverseTransformPoint(cutMark.position);
-            Vector3 wire=jaws.InverseTransformDirection(cutMark.up);
+            Vector3 mark=jaws.InverseTransformPoint(position);
+            Vector3 wire=jaws.InverseTransformDirection(direction);
             float normal=Mathf.Abs(wire.y);
             if(normal<.35f) return false;
             float along=(.0014f-mark.y)/wire.y;
@@ -212,7 +212,7 @@ namespace ShuQi.VR
                 return;
             }
             if(squeeze<=.25f && tool.jaws.GetBlendShapeWeight(0)>55) armed=true;
-            bool aligned=transfer ? (PinchPoint-cotton.position).sqrMagnitude<=.018f*.018f : InBlades(tool.jaws.transform);
+            bool aligned=transfer ? (PinchPoint-cotton.position).sqrMagnitude<=.018f*.018f : InBlades(tool.jaws.transform,cutMark.position,cutMark.up);
             if(!transfer) cutBand.sharedMaterial=armed && aligned?readyMaterial:targetMaterial;
             if(armed && aligned) Cue(transfer?"镊尖已对准，扣住扳机。":"线已在两刃之间，扣动扳机。");
             else if(armed) Cue(transfer?"将张开的镊尖移到棉球上。":"让两刃夹住金色标记。");

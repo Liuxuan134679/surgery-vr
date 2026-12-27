@@ -596,6 +596,9 @@ namespace ShuQi.Editor
                         Require(intake && intake.forcepsTrainingMesh && intake.forcepsTrainingMesh.blendShapeCount>0,"S19 forceps jaws missing");
                         Require(intake.field!=null && intake.field.Valid,"Invalid S19–S26 teaching settings");
                         Require(intake.excision!=null && intake.contactRing && PreopCheck.ValidStages(intake.excisionStages),"S27–S38 stage prefab incomplete");
+                        Require(intake.closure!=null && intake.closure.Valid && intake.scissorsTrainingMesh && intake.scissorsTrainingMesh.blendShapeCount==1,"S39–S47 closure configuration incomplete");
+                        foreach(string tool in new[]{"SM_OPR_Needle_Holder_01","StitchesNeedle","SM_OPR_Surgical_Scissors_01"})
+                            Require(Find(scene,tool),"Missing closure tool "+tool);
                         foreach(string id in new[]{"SM_OPR_Scalpel_Handle_01","SM_OPR_Scalpel_01","SpecimenContainer_PrimitivePlaceholder","SpecimenLid","SpecimenLabel_PrimitivePlaceholder"})
                             Require(Find(scene,id),"Missing excision prop "+id);
                         foreach(string id in new[]{"SharpsSlot","SharpsLid","SharpsContainer_PrimitivePlaceholder","Syringe_PrimitivePlaceholder","Plunger","Needle"})

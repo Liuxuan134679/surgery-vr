@@ -48,8 +48,8 @@ namespace ShuQi.VR
             Bind("PracticeToSurgery",StartSurgery);
             Bind("PreviousReport",()=>ChangeReport(-1)); Bind("NextReport",()=>ChangeReport(1));
             Bind("ReviewPractice",ShowPractice); Bind("RetryFullCase",StartSurgery);
-            Bind("ScrollUp",()=>detailScroll.verticalNormalizedPosition=Mathf.Clamp01(detailScroll.verticalNormalizedPosition+.3f));
-            Bind("ScrollDown",()=>detailScroll.verticalNormalizedPosition=Mathf.Clamp01(detailScroll.verticalNormalizedPosition-.3f));
+            Bind("ScrollUp",()=>ScrollDetail(1));
+            Bind("ScrollDown",()=>ScrollDetail(-1));
             rotationTarget.gameObject.SetActive(false);
             SetNotice(string.IsNullOrEmpty(HallRecords.LastError)?"自由选择入口；无需先完成练习即可开始手术。":HallRecords.LastError);
             SelectMode(Mode); ShowHome();
@@ -96,11 +96,60 @@ namespace ShuQi.VR
             Page(detailPage); reviewActions.SetActive(false); detailTitle.text="S01 认识病例与训练目标";
             SetDetail("标准病例 " + TrainingRecord.CaseLabel + "\n成人，上背部单发浅表脂肪瘤；已完成术前评估，适合局麻切除的教学病例。\n\n你将扮演学习中的术者，与虚拟护士配合，从术前准备一直体验到术后复诊。\n\n全过程概览\n01 准备与核查 → 02 切除与标本处理 → 03 关闭创口 → 04 术后照护与复诊\n\n引导学习：提供逐步提示。\n自主练习：保留求助和安全提示，减少主动引导。\n\n手柄操作\n握持键：近距抓取 / 松开释放；扳机：空手点击面板按钮，握住镊子或剪刀时控制开合。\n左摇杆移动；右摇杆左右转向；右摇杆按住瞄准瞬移、松开落地。\n右手 B 键：暂停 / 继续。\n\n本页为待医学审核的教学简介，不替代真实临床培训。\n查看介绍和完成大厅练习均不作为进入手术的条件。");
         }
+        void ScrollDetail(int direction)
+        {
+            float view=detailScroll.viewport.rect.height;
+            float range=detailScroll.content.rect.height-view;
+            if(range<=0) return;
+            detailScroll.StopMovement();
+            detailScroll.verticalNormalizedPosition=Mathf.Clamp01(detailScroll.verticalNormalizedPosition+direction*view*.85f/range);
+        }
+
         void SetDetail(string text)
         {
-            detailText.text=text; Canvas.ForceUpdateCanvases();
+            // Unity UI 的单个 Text 网格有顶点上限。保留一条连续滚动的记录，在事件边界分块。
+            const int limit=4000;
             var rect=detailText.rectTransform;
-            rect.sizeDelta=new Vector2(rect.sizeDelta.x,Mathf.Max(620,detailText.preferredHeight+30));
+            float height=0;
+            int used=0;
+            for(int start=0;start<text.Length;)
+            {
+                int end=Math.Min(start+limit,text.Length);
+                if(end<text.Length)
+                {
+                    int split=text.LastIndexOf('\n',end-1,end-start);
+                    if(split>=start) end=split+1;
+                }
+                var block=detailText;
+                if(start>0)
+                {
+                    if(used<rect.childCount) block=rect.GetChild(used).GetComponent<Text>();
+                    else
+                    {
+                        block=new GameObject("ReviewPart",typeof(RectTransform)).AddComponent<Text>();
+                        block.transform.SetParent(rect,false);
+                        block.font=detailText.font;
+                        block.fontSize=detailText.fontSize;
+                        block.color=detailText.color;
+                        block.alignment=TextAnchor.UpperLeft;
+                        block.raycastTarget=false;
+                        block.rectTransform.anchorMin=block.rectTransform.anchorMax=block.rectTransform.pivot=new Vector2(.5f,1);
+                    }
+                    used++;
+                    block.gameObject.SetActive(true);
+                    block.rectTransform.sizeDelta=rect.sizeDelta;
+                    block.rectTransform.anchoredPosition=Vector2.down*height;
+                }
+                block.text=text.Substring(start,end-start);
+                float h=block.preferredHeight;
+                if(start>0) block.rectTransform.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical,h+10);
+                height+=h;
+                start=end;
+            }
+            for(int i=used;i<rect.childCount;i++) rect.GetChild(i).gameObject.SetActive(false);
+            rect.sizeDelta=new Vector2(rect.sizeDelta.x,Mathf.Max(620,height+30));
+            Canvas.ForceUpdateCanvases();
+            detailScroll.StopMovement();
             detailScroll.verticalNormalizedPosition=1;
         }
         public void ShowCalibration() { Page(calibrationPage); RefreshSettings(); }

@@ -267,6 +267,7 @@ namespace ShuQi.VR
                         if(!intake.Record("S19","护士更换失效物品，使用 "+next+"，保留已确认覆盖区","纠正")) return;
                         if(forcepsLost)
                         {
+                            Isolate(ledger[2]);
                             Forceps.name=ledger[2].id=ledger[2].item.name=next;
                             Put(Forceps,FieldTray+Vector3.up*.04f,Quaternion.identity);
                             forcepsLost=false;

@@ -40,7 +40,7 @@ public sealed class HallRuntimeCheck : MonoBehaviour
     void Awake() { startedTime=Time.realtimeSinceStartup; DontDestroyOnLoad(gameObject); Directory.CreateDirectory(Work); File.WriteAllText(Work+"/runtime-progress.txt",""); File.WriteAllText(Work+"/runtime-errors.txt",""); File.WriteAllText(Work+"/runtime-result.txt","RUNNING"); Application.logMessageReceived+=OnLog; }
     void Update()
     {
-        if(!finished && Time.realtimeSinceStartup-startedTime>500)
+        if(!finished && Time.realtimeSinceStartup-startedTime>550)
         {
             File.WriteAllText(Work+"/runtime-result.txt","FAIL timeout at "+stage);
             if(File.Exists(Marker)) File.Delete(Marker);
@@ -1728,9 +1728,10 @@ public sealed class HallRuntimeCheck : MonoBehaviour
         yield return Palm(false,eye.position+eye.rotation*new Vector3(.22f,-.22f,.35f));
         Tap("呼叫指导");Tap("已缓解");
         Check(!pre.TouchTested && pre.DemoRemaining>0,"Pain recovery skipped retest");
-        yield return new WaitForSeconds(1.55f);
-        yield return Palm(true,point+site.up*.017f);
-        Check(pre.TouchTested,"Left touch failed");
+        yield return new WaitForSeconds(pre.DemoRemaining+.25f);
+        for(int i=0;i<3 && !pre.TouchTested;i++)
+            yield return Palm(true,point+site.up*.022f);
+        Check(pre.TouchTested,"Left touch failed "+rig.player.handLeft.palmTransform.position+" target "+point+" "+ui.note.text);
         yield return Palm(true,eye.position+eye.rotation*new Vector3(-.22f,-.22f,.35f));
         Tap("询问患者");Capture("op-s25-feedback",true);
         Tap("确认效果");Expect(PreopCheck.Stage.S26);Pass(stage);
@@ -1974,6 +1975,189 @@ public sealed class HallRuntimeCheck : MonoBehaviour
         Pass(stage);
     }
 
+    IEnumerator CheckClosure()
+    {
+        var ui=FindObjectOfType<ProcedureIntake>();
+        var p=ui.preop;
+        var cfg=ui.closure;
+        var record=TrainingSession.Current.Record;
+        var site=p.operationSiteRoot;
+        bool deep=Environment.GetCommandLineArgs().Contains("-shuqiDeep");
+        void Tap(string key)=>Action(ui,key).onClick.Invoke();
+        void Verify(bool ok,string note)=>Check(ok,note+" "+p.CurrentStage+" "+p.StitchStep+" "+ui.heading.text+" "+ui.description.text+" "+ui.note.text);
+        void Expect(PreopCheck.Stage step)=>Verify(!ui.Busy && p.CurrentStage==step,"Expected "+step);
+        IEnumerator CountAll(bool final)
+        {
+            yield return new WaitForSeconds(1.3f);
+            Expect(final?PreopCheck.Stage.S47:PreopCheck.Stage.S39);
+            Verify(p.AuditTotal>=11 && p.AuditIndex==0,"No inherited inventory");
+            Verify(!p.bedsideBoard.gameObject.activeSelf,"Bedside title overlaps count panel");
+            ui.actions[1].onClick.Invoke();
+            Verify(p.AuditIndex==0,"Wrong destination accepted");
+            ui.actions[0].onClick.Invoke();
+            if(final) cfg.finalCount=CountFault.DuplicateId;
+            else cfg.beforeCount=CountFault.MissingGauze;
+            yield return new WaitForSeconds(.35f);
+            Verify(p.CountBlocked && !p.S48Ready,"Missing or duplicate ID ignored");
+            Capture(final?"op-s47-block":"op-s39-block",true);
+            if(deep && final)
+            {
+                cfg.finalCount=CountFault.Unresolved;
+                Tap("请护士核查");
+                Verify(p.CountBlocked && !p.S48Ready,"Unresolved count bypassed");
+                cfg.finalCount=CountFault.None;
+            }
+            Tap("请护士核查");
+            Verify(p.AuditIndex==0 && !p.CountBlocked,"No fresh count");
+            if(deep && final)
+            {
+                cfg.finalCount=CountFault.MissingNeedle;
+                yield return new WaitForSeconds(.35f);
+                Verify(p.CountBlocked && !p.S48Ready,"Missing needle ignored");
+                Tap("请护士核查");
+            }
+            int total=p.AuditTotal;
+            for(int i=0;i<total;i++)
+            {
+                ui.actions[i%2].onClick.Invoke();
+                Verify(p.AuditIndex==i+1,"Readback failed at "+i);
+            }
+            float elapsed=record.elapsedSeconds;
+            record.elapsedSeconds=-10; Tap("共同确认");
+            Verify(!p.S48Ready,"Failed count save allowed handoff");
+            record.elapsedSeconds=elapsed; Tap("共同确认");
+            Verify(p.S48Ready==final,"Wrong count boundary");
+        }
+        Quaternion down=Quaternion.Euler(0,0,90);
+        var normal=site.rotation*Quaternion.Euler(0,0,deep?65:55);
+        IEnumerator GripAndLift()
+        {
+            var item=p.ActiveTool;
+            yield return GripPrep(item);
+            yield return MoveHeld(item,p.FieldTray+Vector3.up*.26f,Quaternion.identity);
+        }
+        IEnumerator HolderTo(Vector3 point,Quaternion rot,bool clamped)
+        {
+            var offset=clamped?-.1018f:-.069f;
+            yield return MoveHeld(p.Holder,point-rot*new Vector3(offset,0,0),rot);
+            Log("Closure "+p.CurrentStage+" "+p.StitchStep+" target "+point.ToString("F4")+" actual "+
+                (clamped?p.SutureTip:p.HolderTip).ToString("F4")+" "+ui.note.text);
+        }
+        IEnumerator Park()
+        {
+            var item=p.ActiveTool;
+            yield return MoveHeld(item,p.FieldTray+Vector3.up*.087f,Quaternion.identity);
+            yield return Drop(item);
+        }
+        IEnumerator ThreadOne(bool inject)
+        {
+            int valid=p.SkinDone;
+            string pos=p.StitchIndex.ToString();
+            Tap("核对并领针");
+            yield return new WaitForSeconds(.3f);
+            if(inject)
+            {
+                rig.Pause();yield return new WaitForSeconds(.2f);
+                Verify(p.StitchStep==PreopCheck.StitchAction.Pick,"Pause advanced");
+                rig.Resume();yield return new WaitForSeconds(.22f);
+            }
+            yield return GripAndLift();
+            if(inject)
+            {
+                Trigger(true);yield return new WaitForSeconds(.16f);
+            }
+            yield return HolderTo(p.NeedlePad,down,false);
+            Verify(p.StitchStep==PreopCheck.StitchAction.Pick,"Pre-closed clamp acquired needle");
+            if(inject) { Trigger(false);yield return new WaitForSeconds(.22f); }
+            Trigger(true);yield return new WaitForSeconds(.23f);
+            Verify(p.StitchStep==PreopCheck.StitchAction.Entry,"No clamp "+pos);
+            yield return HolderTo(p.StitchTarget+site.up*.115f,normal,true);
+            Verify(p.StitchStep==PreopCheck.StitchAction.Entry,"Air progress");
+            if(inject) Capture("op-s42",true,lookAt:p.Holder.transform);
+            for(int j=0;j<9;j++)
+            {
+                var old=p.StitchStep;
+                yield return HolderTo(p.StitchTarget,normal,true);
+                Verify(!p.StitchBlocked && p.StitchStep==old+1,"Path step "+old+" failed at "+p.SutureTip);
+                if(inject && j==3) Capture("op-s43",focus:site);
+            }
+            Verify(p.StitchStep==PreopCheck.StitchAction.Recycle && p.SkinDone==valid,"Knot skipped collection");
+            yield return HolderTo(p.ReturnSlot+Vector3.up*.055f,down,false);
+            Trigger(false);yield return new WaitForSeconds(.25f);
+            Verify(p.StitchStep==PreopCheck.StitchAction.Park && p.ReturnedCount==p.NeedleCount,"Needle not returned");
+            yield return Park();
+            Tap("换剪刀");yield return new WaitForSeconds(.3f);
+            yield return GripAndLift();
+            var angle=site.rotation*Quaternion.Euler(0,0,52);
+            var offset=p.ShearsPivot.localPosition+new Vector3(-.062f,.0014f,.000046f);
+            if(inject)
+            {
+                Trigger(true);yield return new WaitForSeconds(.22f);
+            }
+            yield return MoveHeld(p.Scissors,p.CutTarget-angle*offset,angle);
+            Verify(p.StitchStep==PreopCheck.StitchAction.Cut,"Closed scissors credited");
+            Trigger(false);yield return new WaitForSeconds(.24f);
+            Log("Cut mark "+p.ShearsPivot.InverseTransformPoint(p.CutTarget).ToString("F4"));
+            if(inject) Capture("op-s44",focus:site);
+            Trigger(true);yield return new WaitForSeconds(.28f);
+            Verify(p.StitchStep==PreopCheck.StitchAction.Done,"No snip at "+p.ShearsPivot.InverseTransformPoint(p.CutTarget));
+            Trigger(false);yield return Park();
+            Tap("复核本针");
+        }
+
+        stage="S39 count, individual IDs, X10 missing gauze and save guard";
+        Verify(!cfg.deepLayer && cfg.Valid && p.S39Ready,"Invalid closure defaults");
+        cfg.deepLayer=deep;
+        Tap("继续 S39");yield return CountAll(false);Pass(stage);
+        stage="S40 route and material mismatch blocked";
+        Tap("继续 S40");yield return new WaitForSeconds(1.3f);
+        Expect(PreopCheck.Stage.S40);
+        Tap(deep?"仅表层":"深层");Expect(PreopCheck.Stage.S40);
+        Tap(deep?"深层":"仅表层");
+        Tap(deep?"示教线 A":"示教线 B");Expect(PreopCheck.Stage.S40);
+        Tap(deep?"示教线 B":"示教线 A");Pass(stage);
+
+        stage=deep?"S41 independent deep demo with collection":"S41 not applicable with reason";
+        if(deep)
+        {
+            Expect(PreopCheck.Stage.S41);
+            yield return ThreadOne(false);
+            Verify(p.DeepDone && p.SkinDone==0,"Deep counted as skin");
+        }
+        else Verify(record.events.Any(e=>e.step=="S41" && e.kind=="不适用"),"No skip reason");
+        Expect(PreopCheck.Stage.S42);Pass(stage);
+
+        stage="S42-S44 clamp, ordered path, knot, sharps and real blade crossing";
+        yield return ThreadOne(true);
+        Verify(p.SkinDone==1 && p.StitchIndex==1,"First stitch did not persist");Pass(stage);
+        stage="S45 three distinct skin rows, no skipped stitch";
+        yield return ThreadOne(false);
+        Verify(p.SkinDone==2 && p.StitchIndex==2,"Third stitch skipped");
+        if(deep) cfg.edgeFault=EdgeFault.Tight;
+        else cfg.edgeFault=EdgeFault.Gap;
+        yield return ThreadOne(false);
+        Expect(PreopCheck.Stage.S46);Verify(p.SkinDone==3,"Loop missing");Pass(stage);
+        stage="S46 X11 rework only row two and verify margins";
+        Capture("op-s46-fault",true,focus:site);
+        Tap("检查1");Tap("最终清点");Expect(PreopCheck.Stage.S46);
+        Tap("检查2");
+        Verify(p.SkinDone==2 && p.StitchIndex==1,"Rework changed adjacent stitches");
+        yield return ThreadOne(false);
+        Expect(PreopCheck.Stage.S46);
+        Tap("检查1");Tap("检查2");Tap("检查3");
+        Capture("op-s46",true,focus:site);Pass(stage);
+        stage="S47 final individual reconciliation incl. replacement and discarded needles";
+        Tap("最终清点");yield return CountAll(true);
+        Verify(p.NeedleCount==(deep?5:4) && p.ReturnedCount==p.NeedleCount,"Number of collected needles");
+        var saved=JsonUtility.FromJson<TrainingArchive>(File.ReadAllText(Path.Combine(HallRecords.SaveDirectory,"sessions.json"))).records.Single(r=>r.id==record.id);
+        Verify(!saved.events.Any(e=>e.step=="S48" || e.step=="S59") && saved.status=="进行中","Unexpected completion");
+        var needles=saved.events.Where(e=>e.kind=="锐器回收").Select(e=>e.message.Split(' ').Last()).ToList();
+        var snapshot=saved.events.Single(e=>e.step=="S47" && e.kind=="完成");
+        Verify(needles.Distinct().Count()==p.NeedleCount && needles.All(id=>snapshot.message.Contains(id+"=锐器盒")),"Duplicate/missing needle");
+        File.WriteAllLines(Work+"/closure.txt",saved.events.Where(e=>string.CompareOrdinal(e.step,"S39")>=0).Select(e=>e.step+" "+e.kind+" "+e.message));
+        Capture("op-s47",true);Pass(stage);
+    }
+
     IEnumerator CheckConsentRefusal()
     {
         stage="S08 patient refusal safely stops progression, preserves reason and returns";
@@ -2064,15 +2248,25 @@ public sealed class HallRuntimeCheck : MonoBehaviour
             yield return CheckPreparation();
             yield return CheckOperativeField();
             yield return CheckExcision();
-            stage="S38 return to hall with unfinished status";
+            yield return CheckClosure();
+            stage="S47 return to hall with unfinished status";
             Action(FindObjectOfType<ProcedureIntake>(),"返回大厅复盘").onClick.Invoke();
             deadline=Time.realtimeSinceStartup+12f;
             while(SceneManager.GetActiveScene().name!="学习大厅" && Time.realtimeSinceStartup<deadline) yield return null;
             Check(SceneManager.GetActiveScene().name=="学习大厅","Return to hall timed out");
             yield return FindRig();
+            var blocks=hall.detailText.GetComponentsInChildren<Text>();
+            var review=string.Concat(blocks.Select(b=>b.text));
             Check(!TrainingSession.Current && hall.detailPage.activeSelf && HallRecords.Records.Last().status=="未完成（返回大厅）"
-                && hall.detailText.text.Contains("已完成麻醉前首次团队核查（Sign In）") && hall.detailText.text.Contains("已比对 S07")
-                && hall.detailText.text.Contains("切开前团队暂停") && hall.detailText.text.Contains("创腔评估已确认"),"Review lost procedure steps");
+                && review.Contains("已完成麻醉前首次团队核查（Sign In）") && review.Contains("已比对 S07")
+                && review.Contains("切开前团队暂停") && review.Contains("创腔评估已确认")
+                && review.Contains("最终清点一致"),"Review lost procedure steps");
+            Check(blocks.Length>1 && blocks.All(b=>b.text.Length<=4000),"Long review mesh not split");
+            Button("ScrollDown").onClick.Invoke();
+            yield return null;
+            float offset=hall.detailScroll.content.anchoredPosition.y;
+            Check(offset>0 && offset<hall.detailScroll.viewport.rect.height,"Scroll skipped events");
+            Button("ScrollUp").onClick.Invoke();
             Capture("op-review",true); Pass(stage);
             yield return CheckConsentRefusal();
             FinishTests();

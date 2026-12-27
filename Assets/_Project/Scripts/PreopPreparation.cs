@@ -113,10 +113,11 @@ namespace ShuQi.VR
             {
                 yield return intake.MoveTo(stand,center,rot,()=>{
                     CurrentStage=next;
-                    if(bedsideBoard) bedsideBoard.gameObject.SetActive(next==Stage.S12 || next>=Stage.S18);
+                    if(bedsideBoard) bedsideBoard.gameObject.SetActive(stand==intake.bedsideStand);
                     if(preparationGuideBoard) preparationGuideBoard.gameObject.SetActive(next==Stage.S12);
                     arrived();
-                    if(InExcision) ShowExcision();
+                    if(InClosure) ShowClosure();
+                    else if(InExcision) ShowExcision();
                     else if(InField) ShowField();
                     else if(next!=Stage.S12) ShowPreparation();
                 });

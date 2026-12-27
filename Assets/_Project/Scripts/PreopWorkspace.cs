@@ -71,7 +71,8 @@ namespace ShuQi.VR
                 var hits=Physics.SphereCastAll(start,.028f,toTarget.normalized,dist-.08f,mask,QueryTriggerInteraction.Ignore);
                 bool holdingHandle=lightHandle && (lightHandle.IsHeld() || lightHandle.beingGrabbed);
                 // 床旁示教时，手和正在操作的注射器会短暂经过光路。
-                var playerRoot=((holdingHandle || InField || InExcision) && intake && intake.rig && intake.rig.player)?intake.rig.player.transform:null;
+                bool operating=InField || InExcision || InClosure;
+                var playerRoot=((holdingHandle || operating) && intake && intake.rig && intake.rig.player)?intake.rig.player.transform:null;
                 foreach(var h in hits)
                 {
                     if(!h.collider) continue;
@@ -80,8 +81,8 @@ namespace ShuQi.VR
                     if(lightHandle && tr.IsChildOf(lightHandle.transform)) continue;
                     if(patientReferenceRoot && tr.IsChildOf(patientReferenceRoot)) continue;
                     if(playerRoot && tr.IsChildOf(playerRoot)) continue;
-                    if((InField || InExcision) && h.collider.GetComponentInParent<Autohand.Hand>()) continue;
-                    if(InExcision && HeldOperativeTool(tr)) continue;
+                    if(operating && h.collider.GetComponentInParent<Autohand.Hand>()) continue;
+                    if((InExcision || InClosure) && HeldOperativeTool(tr)) continue;
                     if(CurrentStage==Stage.S23 && Syringe && tr.IsChildOf(Syringe.transform) && Syringe.IsHeld()) continue;
                     return true;
                 }
