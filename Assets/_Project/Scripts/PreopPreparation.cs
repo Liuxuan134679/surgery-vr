@@ -81,6 +81,19 @@ namespace ShuQi.VR
             prepBench.Label(back.transform,"封签",.12f,Vector3.down*.003f,-90);
         }
 
+        void PanelPose(Transform stand,out Vector3 center,out Quaternion rot)
+        {
+            if(stand==intake.bedsideStand)
+            {
+                center=intake.bedsidePanel.position;
+                rot=intake.bedsidePanel.rotation;
+                return;
+            }
+            rot=stand.rotation;
+            // 手卫生位避开水池挡板，离室位避开门板。
+            center=stand.position+rot*new Vector3(0,stand==intake.hygieneStand?1.66f:1.51f,stand==intake.exitStand?.80f:1.10f);
+        }
+
         // 仅在淡出成功、双手为空时交接站位。记录失败留在原页面。
         void Travel(Stage next,Action arrived,bool toCart=false,Transform destination=null)
         {
@@ -96,17 +109,7 @@ namespace ShuQi.VR
                 stand=countBench.stand;
             }
             else stand=next>=Stage.S18 || next==Stage.S12?intake.bedsideStand:preparationStand;
-            if(stand==intake.bedsideStand)
-            {
-                center=intake.bedsidePanel.position;
-                rot=intake.bedsidePanel.rotation;
-            }
-            else
-            {
-                rot=stand.rotation;
-                // 手卫生位避开水池挡板，离室位避开门板。
-                center=stand.position+rot*new Vector3(0,stand==intake.hygieneStand?1.66f:1.51f,stand==intake.exitStand?.80f:1.10f);
-            }
+            PanelPose(stand,out center,out rot);
             string step=next==Stage.Gloves?"S16":next.ToString();
             string place=stand==preparationStand?"备物台":stand==intake.bedsideStand?"床旁":
                 stand==intake.hygieneStand?"手卫生位":stand==intake.chartStand?"病历位":stand==intake.exitStand?"离室位":"器械台";
@@ -120,6 +123,10 @@ namespace ShuQi.VR
                     if(bedsideBoard) bedsideBoard.gameObject.SetActive(stand==intake.bedsideStand);
                     if(preparationGuideBoard) preparationGuideBoard.gameObject.SetActive(next==Stage.S12);
                     arrived?.Invoke();
+                    if(next==Stage.S13) Checkpoint(3);
+                    if(next==Stage.S27 && atCart) Checkpoint(5);
+                    if(next==Stage.S39) Checkpoint(6);
+                    if(next==Stage.S48) Checkpoint(7);
                     if(InPost) ShowPost();
                     else if(InClosure) ShowClosure();
                     else if(InExcision) ShowExcision();

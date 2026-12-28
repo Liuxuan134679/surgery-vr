@@ -25,7 +25,7 @@ namespace ShuQi.VR
             ties=exposed.Find("Attachments");
             exposed.gameObject.SetActive(false);
             Specimen=patch.Find("Specimen");
-            var sessionId=intake.Preview?System.Guid.NewGuid().ToString("N"):intake.Session.Record.id;
+            var sessionId=intake.Preview?System.Guid.NewGuid().ToString("N"):intake.Session.Record.SpecimenOwner;
             Specimen.name=SpecimenId="SP-"+sessionId;
             Specimen.gameObject.SetActive(false);
             guide=Disc(patch,"Contact",operationSiteRoot.position,.020f,Gold);

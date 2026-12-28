@@ -6,7 +6,7 @@ using UnityEngine.UI;
 
 namespace ShuQi.VR
 {
-    public sealed class LearningHallController : MonoBehaviour
+    public sealed partial class LearningHallController : MonoBehaviour
     {
         public Transform uiRoot, bench, spawn, trainingStand, rotationTarget;
         public GameObject homePage, detailPage, calibrationPage, practicePage, reviewActions;
@@ -50,6 +50,7 @@ namespace ShuQi.VR
             Bind("ReviewPractice",ShowPractice); Bind("RetryFullCase",StartSurgery);
             Bind("ScrollUp",()=>ScrollDetail(1));
             Bind("ScrollDown",()=>ScrollDetail(-1));
+            BuildReview();
             rotationTarget.gameObject.SetActive(false);
             SetNotice(string.IsNullOrEmpty(HallRecords.LastError)?"自由选择入口；无需先完成练习即可开始手术。":HallRecords.LastError);
             SelectMode(Mode); ShowHome();
@@ -66,6 +67,7 @@ namespace ShuQi.VR
         public void SetNotice(string message) { statusMessage=message; if(notice) notice.text=message; }
         void Page(GameObject page)
         {
+            if(detailPage.activeSelf) CloseReview();
             bool leavingPractice=practicePage.activeSelf && page!=practicePage;
             homePage.SetActive(page==homePage); detailPage.SetActive(page==detailPage); calibrationPage.SetActive(page==calibrationPage); practicePage.SetActive(page==practicePage);
             if(leavingPractice)
@@ -89,6 +91,8 @@ namespace ShuQi.VR
             if(IsLoading) return;
             if(!HallRecords.SaveProgress()) { SetNotice(HallRecords.LastError); return; }
             PracticeActive=false; rotationTarget.gameObject.SetActive(false); drills.StopRound();
+            if(TrainingSession.Current && TrainingSession.Current.StartPoint!=null)
+            { SetNotice("请从分段重练页重试载入本轮练习。"); return; }
             TrainingSession.Begin(Mode).LoadProcedure(); SetNotice("正在保存并载入小手术操作室…");
         }
         public void ShowCase()
@@ -243,12 +247,17 @@ namespace ShuQi.VR
         }
         public void ShowReview()
         {
-            HallRecords.Load(); Page(detailPage); reviewActions.SetActive(true); reportIndex=Mathf.Max(0,HallRecords.Records.Count-1); RenderReview();
+            HallRecords.Load(); Page(detailPage); reportIndex=Mathf.Max(0,HallRecords.Records.Count-1);
+            reviewTab=0;
+            RenderReview();
         }
         void ChangeReport(int delta) { reportIndex=Mathf.Clamp(reportIndex+delta,0,Mathf.Max(0,HallRecords.Records.Count-1)); RenderReview(); }
         void RenderReview()
         {
-            detailTitle.text="S60 操作复盘 / 本地记录";
+            SetReviewTab(reviewTab,true);
+        }
+        void RenderTimeline()
+        {
             if(HallRecords.Records.Count==0)
             {
                 SetDetail("暂无正式训练记录。\n\n你可以返回主页开始手术，或到训练台自由练习。\n大厅基础练习只记录完成情况与尝试次数，不计正式手术成绩。\n\n正式操作端尚未提供步骤或错误数据时，本页不会生成固定成绩或虚构回放。");
@@ -257,11 +266,12 @@ namespace ShuQi.VR
             var r=HallRecords.Records[reportIndex];
             var text=new StringBuilder();
             text.AppendLine("记录 "+(reportIndex+1)+" / "+HallRecords.Records.Count+"　"+r.id);
-            text.AppendLine(r.DisplayCase+"　"+r.mode+"　"+r.status);
+            text.AppendLine(r.DisplayCase+"　"+r.mode+"　"+r.status+Scope(r));
+            if(r.practiceBatch>0) text.AppendLine("来源病例 "+r.parentId);
             text.AppendLine("开始（UTC）："+r.startedUtc+"\n有效训练时间："+r.elapsedSeconds.ToString("F1")+" 秒\n");
             text.AppendLine("过程事件（来自实际流程接口）");
             foreach(var e in r.events) text.AppendLine(e.seconds.ToString("F1")+"s　"+e.step+" ["+e.kind+"] "+e.message);
-            text.AppendLine("\n当前不生成临床能力分数。截图/动作轨迹回放与指定手术阶段重练，需对应手术阶段的数据与恢复逻辑就绪。\n\n可返回大厅练习，或按当前所选模式重开完整病例；原记录保留。");
+            text.AppendLine("\n可按步骤查看关键帧与实测轨迹。大厅练习和阶段重练独立记录，不生成临床分数。");
             SetDetail(text.ToString());
         }
         public void Save() { SetNotice(HallRecords.SaveAll()?"已保存到本机；大厅练习与正式记录分别保存。":HallRecords.LastError); }

@@ -54,6 +54,22 @@ namespace ShuQi.VR
         public bool Guided => preview || session.Record.mode=="引导学习";
         bool AtBed => Current>=Page.Ask;
         string Step => AtBed?"S06":"S05";
+        PreopCheck.Stage recordedStage;
+        string recordedStep;
+        internal string RecordingStep
+        {
+            get
+            {
+                if(!preop.Active) return Step;
+                if(preop.CurrentStage==PreopCheck.Stage.Gloves) return preop.IsGloved(0) || preop.IsGloved(1)?"S16":"S15";
+                if(recordedStage!=preop.CurrentStage)
+                {
+                    recordedStage=preop.CurrentStage;
+                    recordedStep=recordedStage.ToString();
+                }
+                return recordedStep;
+            }
+        }
         public bool Busy => Moving || HallRigUI.GameplayPaused || rig.ManualPause || rig.Transitioning ||
                      rig.TrackingSuspended || (!preview && (!session || session.IsLoading));
         string ChartValue => Field==0?patientName:Field==1?birthDate:Field==2?plannedProcedure:plannedSite;
@@ -229,10 +245,41 @@ namespace ShuQi.VR
             rig.fade.alpha=1;
             yield return null;
             while(!preview && session.IsLoading) yield return null;
-            Show(Page.Chart);
             rig.teleporter.CancelTeleport();
-            rig.player.SetPosition(chartStand.position,chartStand.rotation);
+            var point=preview?null:session.StartPoint;
+            try
+            {
+                if(point!=null && point.batch>1)
+                {
+                    Current=Page.Handoff;
+                    preop.Restore(point);
+                }
+                else
+                {
+                    if(point!=null)
+                    {
+                        patientName=point.patient;
+                        birthDate=point.birth;
+                        bandName=point.bandName;
+                        bandBirthDate=point.bandBirth;
+                        statedProcedure=point.statedProcedure;
+                        statedSite=point.statedSite;
+                        assessmentComplete=point.assessed;
+                    }
+                    Show(Page.Chart);
+                    rig.player.SetPosition(chartStand.position,chartStand.rotation);
+                    preop.Checkpoint(1);
+                }
+            }
+            catch(System.Exception error) when(point!=null)
+            {
+                Debug.LogWarning("未能恢复批次 "+point.batch+" "+error);
+                session.AddEvent("S61","阶段起点复核未通过，操作未开放。请从原病例重试。","中断");
+                session.ReturnToHall();
+                yield break;
+            }
             rig.EndTransition();
+            if(point!=null) while(rig.fade.alpha>.01f) yield return null;
             Moving=false;
         }
 

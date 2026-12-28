@@ -27,8 +27,11 @@ public sealed partial class HallRuntimeCheck
 
         stage="S47 to S48";
         Check(!session.LoadFollowup() && !session.Complete(),"Followup allowed before handoff");
-        Tap("继续 S48");
-        yield return new WaitForSeconds(1.35f);
+        if(record.practiceBatch!=7)
+        {
+            Tap("继续 S48");
+            yield return new WaitForSeconds(1.35f);
+        }
         yield return CheckDressing();
 
         stage="S50 chart-linked sign out, missing item, X09/X10 and recheck";
@@ -129,9 +132,9 @@ public sealed partial class HallRuntimeCheck
         yield return new WaitForSeconds(.6f);
         var v=FindObjectOfType<FollowupVisit>();
         var sn=TrainingSession.Current;
-        Check(v && sn && sn.Record.id==id && sn.Visit.specimenId=="SP-"+id && !sn.Complete(),"Invalid transfer or direct completion");
+        Check(v && sn && sn.Record.id==id && sn.Visit.specimenId=="SP-"+sn.Record.SpecimenOwner && !sn.Complete(),"Invalid transfer or direct completion");
         var record=sn.Record;
-        Check(record.events.Count(e=>e.step=="S05" && e.kind=="场景")==1 &&
+        Check(record.events.Count(e=>e.step==(record.practiceBatch==7?"S48":"S05") && e.kind=="场景")==1 &&
             record.events.Count(e=>e.step=="S59" && e.kind=="场景")==1,"Wrong arrival event");
         var canvas=v.transform.Find("FollowupBriefingPanel_LayoutPlaceholder/FollowupCanvas");
         Button Card(string label,int index=0)
@@ -201,8 +204,8 @@ public sealed partial class HallRuntimeCheck
         Tap("完成并返回");
         Check(sn.IsLoading && !sn.Complete(),"Repeated completion allowed");
         var saved=JsonUtility.FromJson<TrainingArchive>(File.ReadAllText(Path.Combine(HallRecords.SaveDirectory,"sessions.json"))).records.Single(r=>r.id==id);
-        Check(saved.status=="已完成" && saved.events.Count(e=>e.step=="S59" && e.kind=="结束")==1 &&
-            saved.events.Any(e=>e.step=="S59" && e.kind=="核对" && e.message.Contains("SP-"+id)),"Final record not persisted");
+        Check(saved.status==(record.practiceBatch==7?"练习完成":"已完成") && saved.events.Count(e=>e.step=="S59" && e.kind=="结束")==1 &&
+            saved.events.Any(e=>e.step=="S59" && e.kind=="核对" && e.message.Contains("SP-"+record.SpecimenOwner)),"Final record not persisted");
         File.WriteAllLines(Work+"/postop.txt",saved.events.Where(e=>string.CompareOrdinal(e.step,"S48")>=0).Select(e=>e.step+" "+e.kind+" "+e.message));
         Pass(stage);
     }

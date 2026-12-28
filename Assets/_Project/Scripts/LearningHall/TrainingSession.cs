@@ -19,10 +19,14 @@ namespace ShuQi.VR
         public bool IsLoading { get; private set; }
         public FollowupData Visit { get; internal set; }
         internal bool AtFollowup { get; private set; }
+        internal TrainingRecord Source { get; private set; }
+        internal ProcedureCheckpoint StartPoint { get; private set; }
+        internal TrainingRecord BeforePractice => Source ?? Record;
+        readonly ReviewCapture media=new ReviewCapture();
         internal bool VisitMatches => Record!=null && Record.status=="进行中" && Visit!=null &&
-            Visit.specimenId=="SP-"+Record.id && Visit.site=="上背部" && !string.IsNullOrWhiteSpace(Visit.patient) &&
+            Visit.specimenId=="SP-"+Record.SpecimenOwner && Visit.site=="上背部" && !string.IsNullOrWhiteSpace(Visit.patient) &&
             Visit.skinCount==3 && !string.IsNullOrWhiteSpace(Visit.thread) && !string.IsNullOrWhiteSpace(Visit.dressing) &&
-            Record.events.Exists(e=>e.step=="S36" && e.kind=="完成" && e.message.Contains(Visit.specimenId)) &&
+            BeforePractice.events.Exists(e=>e.step=="S36" && e.kind=="完成" && e.message.Contains(Visit.specimenId)) &&
             Record.events.Exists(e=>e.step=="S57" && e.kind=="完成" && e.message.Contains(Visit.specimenId) &&
                 e.message.Contains(Visit.dressing) && e.message.Contains(Visit.thread) && e.message.Contains(Visit.patient)) &&
             Record.events.Exists(e=>e.step=="S58" && e.kind=="完成" && e.message.Contains(Visit.specimenId));
@@ -32,15 +36,24 @@ namespace ShuQi.VR
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         static void ResetStatics() { Current = null; OpenReviewOnReturn = false; }
 
-        public static TrainingSession Begin(string mode)
+        public static TrainingSession Begin(string mode, TrainingRecord source=null, int batch=0)
         {
             if (mode != "引导学习" && mode != "自主练习") throw new ArgumentException("未知训练模式");
             if (Current) return Current;
             HallRecords.Load();
+            var point=ProcedureCheckpoint.Find(source,batch);
+            if(batch==0 && source!=null) return null;
+            if(batch!=0 && (point==null || source.mode!=mode || !HallRecords.Records.Contains(source))) return null;
             var session = new GameObject("TrainingSession").AddComponent<TrainingSession>();
             session.Record = new TrainingRecord { id = Guid.NewGuid().ToString("N"), mode = mode, startedUtc = DateTime.UtcNow.ToString("o") };
+            session.Record.stepSeconds=new float[60];
+            session.StartPoint=point;
+            session.Source=source;
+            session.Record.practiceBatch=batch;
+            session.Record.parentId=source?.id;
             HallRecords.Records.Add(session.Record);
-            session.AddEvent("S04", "选择模式并开始载入标准病例", "流程");
+            if(point==null) session.AddEvent("S04", "选择模式并开始载入标准病例", "流程");
+            else session.AddEvent("S61","独立重练 "+point.Range+" · 来源 "+source.id,"重练");
             return session;
         }
 
@@ -49,14 +62,17 @@ namespace ShuQi.VR
             if (Current && Current != this) { Destroy(gameObject); return; }
             Current = this; DontDestroyOnLoad(gameObject);
         }
-        void OnDestroy() { if (Current == this) Current = null; }
+        void OnDestroy() { media.Flush(); if (Current == this) Current = null; }
         void Update()
         {
             if (Record != null && Record.status == "进行中" && !IsLoading && !HallRigUI.GameplayPaused && SceneManager.GetActiveScene().name != "学习大厅")
+            {
                 Record.elapsedSeconds += Time.unscaledDeltaTime;
+                media.Sample(Record,AtFollowup);
+            }
         }
-        void OnApplicationPause(bool pause) { if (pause) HallRecords.SaveAll(); }
-        void OnApplicationQuit() { HallRecords.SaveAll(); }
+        void OnApplicationPause(bool pause) { if (pause) { media.Flush(); HallRecords.SaveAll(); } }
+        void OnApplicationQuit() { media.Flush(); HallRecords.SaveAll(); }
 
         public void AddEvent(string step, string message, string kind = "流程", string screenshot = null)
         {
@@ -70,8 +86,16 @@ namespace ShuQi.VR
         {
             if (IsLoading || Record == null || Record.status != "进行中") return false;
             var entry = new TrainingEvent { step=step, message=message, kind=kind, seconds=Record.elapsedSeconds };
+            bool finish=StartPoint!=null && kind=="完成" && step==StartPoint.Last;
+            if(finish) Record.status="练习完成";
+            media.Capture(Record,entry);
             Record.events.Add(entry);
-            if (HallRecords.SaveSessions()) return true;
+            if (HallRecords.SaveSessions())
+            {
+                if(finish) ReturnToHall();
+                return true;
+            }
+            Record.status="进行中";
             Record.events.Remove(entry);
             return false;
         }
@@ -81,8 +105,8 @@ namespace ShuQi.VR
             if(IsLoading || !AtFollowup || !VisitMatches || SceneManager.GetActiveScene().name!="复诊室") return false;
             var review=FindObjectOfType<FollowupVisit>();
             if(!review || !review.Ready) return false;
-            Record.status = "已完成";
-            Record.events.Add(new TrainingEvent { step = "S59", message = "手术流程控制器确认本次训练已完成", kind = "结束", seconds = Record.elapsedSeconds });
+            Record.status = StartPoint==null?"已完成":"练习完成";
+            Record.events.Add(new TrainingEvent { step = "S59", message = StartPoint==null?"手术流程控制器确认本次训练已完成":"第 7 批重练完成，复诊已确认", kind = "结束", seconds = Record.elapsedSeconds });
             if (HallRecords.SaveSessions()) return true;
             Record.status = "进行中"; Record.events.RemoveAt(Record.events.Count - 1);
             return false;
@@ -115,6 +139,7 @@ namespace ShuQi.VR
         IEnumerator Load(string scene, bool returning)
         {
             IsLoading = true; LoadingError = null;
+            media.Flush();
             var rig = FindObjectOfType<HallRigUI>();
             if (rig) rig.BeginTransition();
             yield return new WaitForSecondsRealtime(.22f);
@@ -168,7 +193,8 @@ namespace ShuQi.VR
                 // 由复诊控制器在场景就绪后登记一次到达，写入失败时显示重试按钮。
                 AtFollowup=true;
             }
-            else AddEvent("S05", "已进入小手术操作室；等待正式手术步骤开始", "场景");
+            else if(StartPoint==null) AddEvent("S05", "已进入小手术操作室；等待正式手术步骤开始", "场景");
+            else AddEvent(StartPoint.First,"进入小手术操作室，恢复 "+StartPoint.Range,"场景");
         }
     }
 }

@@ -91,6 +91,13 @@ namespace ShuQi.VR
         {
             string id=ledger[7].id+(needles.Count==0?"":"-N"+(needles.Count+1));
             if(!intake.Record(StepId,PositionName+" 核对 "+MaterialCode+"，接收 "+id,needles.Count==0?"领用":"补入")) return;
+            CreateNeedle(id);
+            ActivateInstrument(Holder);
+            NextAction(StitchAction.Pick);
+        }
+
+        void CreateNeedle(string id)
+        {
             var source=ledger[7].source.GetComponentInChildren<MeshFilter>(true);
             var model=new GameObject(id).transform;
             model.SetParent(fieldStand,false);
@@ -105,8 +112,6 @@ namespace ShuQi.VR
             var tip=Prop(model,"Tip",arc.TransformPoint(tipLocal),Vector3.one*.005f,Mint,PrimitiveType.Sphere);
             needle=new NeedleUse{id=id,model=model,tip=tip};
             needles.Add(needle);
-            ActivateInstrument(Holder);
-            NextAction(StitchAction.Pick);
         }
 
         void ActivateInstrument(Grabbable tool)

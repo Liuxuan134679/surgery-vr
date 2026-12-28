@@ -34,7 +34,12 @@ namespace ShuQi.VR
         public const string CaseLabel = "LIP-UB-01";
         public string DisplayCase => caseId == "CASE01" ? CaseLabel : caseId;
         public string id, caseId = "CASE01", mode, startedUtc, status = "进行中";
+        public string parentId;
+        public int practiceBatch;
+        public string SpecimenOwner => practiceBatch>=6 ? parentId : id;
+        public List<ProcedureCheckpoint> checkpoints = new List<ProcedureCheckpoint>();
         public float elapsedSeconds;
+        public float[] stepSeconds;
         public List<TrainingEvent> events = new List<TrainingEvent>();
     }
 
@@ -118,6 +123,7 @@ namespace ShuQi.VR
             foreach (var r in a.records)
             {
                 if (r == null || string.IsNullOrEmpty(r.id) || !ids.Add(r.id) || r.caseId != "CASE01" || (r.mode != "引导学习" && r.mode != "自主练习") || r.events == null || r.elapsedSeconds < 0 || float.IsNaN(r.elapsedSeconds) || float.IsInfinity(r.elapsedSeconds)) return false;
+                if (r.practiceBatch<0 || r.practiceBatch>7 || (r.practiceBatch>0 && (string.IsNullOrEmpty(r.parentId) || r.status=="已完成"))) return false;
                 foreach (var e in r.events)
                     if (e == null || string.IsNullOrEmpty(e.step) || e.message == null || e.seconds < 0 || float.IsNaN(e.seconds) || float.IsInfinity(e.seconds)) return false;
             }

@@ -42,7 +42,8 @@ namespace ShuQi.VR
         }
 
         bool Saved(string step,string value="")=>intake.Preview ||
-            intake.Session.Record.events.Exists(e=>e.step==step && e.kind=="完成" && e.message.Contains(value));
+            (step=="S05" || step=="S36" || step=="S47" ? intake.Session.BeforePractice : intake.Session.Record)
+                .events.Exists(e=>e.step==step && e.kind=="完成" && e.message.Contains(value));
 
         // S52 会脱套，S53 会撤支撑。只复查已经交接的实物和记录，不再套用术前姿态约束。
         string PostProblem()
@@ -50,7 +51,7 @@ namespace ShuQi.VR
             if(Distress) return "X13 患者反馈明显不适";
             if(!CheckingRecords) return null;
             if(Post.specimenConflict || !SentForReview || !MatchesSpecimen || !Saved("S36",SpecimenId) ||
-               (!intake.Preview && SpecimenId!="SP-"+intake.Session.Record.id)) return "X09 标本或送检记录不一致";
+               (!intake.Preview && SpecimenId!="SP-"+intake.Session.Record.SpecimenOwner)) return "X09 标本或送检记录不一致";
             if(Post.countConflict || !finalCounted || CountBlocked || string.IsNullOrEmpty(finalSnapshot) ||
                !Saved("S47",finalSnapshot) || AuditProblem()!=null) return "X10 清点编号或去向不符";
             if(!DressingConfirmed || !dressing || !dressing.gameObject.activeInHierarchy ||

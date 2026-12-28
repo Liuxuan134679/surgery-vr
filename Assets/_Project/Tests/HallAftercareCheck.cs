@@ -72,7 +72,8 @@ public sealed partial class HallRuntimeCheck
         void Tap(string label)=>Action(ui,label).onClick.Invoke();
         stage="S51 three closed units, wrong-slot return, sharps receipts preserved";
         Check(!ui.Busy && p.CurrentStage==PreopCheck.Stage.S51 && p.ActiveTool,"S51 entry failed");
-        var needles=record.events.Where(e=>e.kind=="锐器回收").Select(e=>e.message.Split(' ').Last()).ToArray();
+        var prior=TrainingSession.Current.BeforePractice;
+        var needles=prior.events.Where(e=>e.kind=="锐器回收").Select(e=>e.message.Split(' ').Last()).ToArray();
         Capture("op-s51",true,lookAt:p.ActiveTool.transform);
         for(int i=-1;i<3;i++)
         {
@@ -88,7 +89,7 @@ public sealed partial class HallRuntimeCheck
         }
         var receipts=record.events.Where(e=>e.step=="S51" && e.kind=="交接").ToList();
         Check(receipts.Count==3 && needles.Length==p.ReturnedCount && needles.All(id=>receipts[0].message.Contains(id))
-            && record.events.Count(e=>e.kind=="锐器回收")==needles.Length,"Lost or duplicated sharps");
+            && record.events.Count(e=>e.kind=="锐器回收")== (record.practiceBatch==7?0:needles.Length),"Lost or duplicated sharps");
         Tap("前往手卫生");
         yield return new WaitForSeconds(1.35f);
         Check(!ui.Busy && p.CurrentStage==PreopCheck.Stage.S52 && p.SortedTools && p.BothGloved,"Missing transition to hygiene");

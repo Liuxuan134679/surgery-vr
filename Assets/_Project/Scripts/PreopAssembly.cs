@@ -40,21 +40,25 @@ namespace ShuQi.VR
                 !station.Find("SpecimenContainer_PrimitivePlaceholder") || !station.Find("SpecimenLid") ||
                 !station.Find("SpecimenLabel_PrimitivePlaceholder"))
             { intake.Notice("请先检查示教预制体、交接盘与护士封装台。",true); return; }
+            Travel(Stage.S27,SetupPairStation,true);
+        }
+
+        void SetupPairStation()
+        {
+            var station=handoffTableRoot.parent.Find("NurseAndSpecimenStation");
             specimenJar=station.Find("SpecimenContainer_PrimitivePlaceholder");
             specimenLid=station.Find("SpecimenLid");
             specimenLabel=station.Find("SpecimenLabel_PrimitivePlaceholder");
-            Travel(Stage.S27,()=>{
-                gloveBoundary.gameObject.SetActive(false);
-                foreach(var slot in ledger)
-                {
-                    slot.tile.gameObject.SetActive(false);
-                    slot.item.gameObject.SetActive(false);
-                }
-                countBench.root.Find("NurseDelivery").gameObject.SetActive(false);
-                trayHome=handoffTray.position;
-                exchangeMark=Disc(handoffTray,"HandoffTarget",ExchangePoint,.125f,Blue,"交接");
-                PreparePair();
-            },true);
+            gloveBoundary.gameObject.SetActive(false);
+            foreach(var slot in ledger)
+            {
+                slot.tile.gameObject.SetActive(false);
+                slot.item.gameObject.SetActive(false);
+            }
+            countBench.root.Find("NurseDelivery").gameObject.SetActive(false);
+            trayHome=handoffTray.position;
+            exchangeMark=Disc(handoffTray,"HandoffTarget",ExchangePoint,.125f,Blue,"交接");
+            PreparePair();
         }
 
         Grabbable NewPart(int index,Vector3 home,Vector3 extent)

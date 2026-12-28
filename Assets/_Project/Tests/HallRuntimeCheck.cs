@@ -1121,7 +1121,7 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
         stage="S11 workspace zone boundaries, sterile contact rule, failed save guard and finish";
         yield return PressButton(Action(ui,"下一步：分区"));
         Expect(PreopCheck.WorkspacePage.Zones);
-        Check(pre.zoneBoundaryMarkers!=null && pre.zoneBoundaryMarkers.All(m=>m && m.activeSelf),"Zone boundary guides did not display in Guided mode");
+        Check(pre.zoneBoundaryMarkers!=null && pre.zoneBoundaryMarkers.All(m=>m && m.activeSelf==ui.Guided),"Zone boundary guides do not match mode");
         Capture("op-s11-zones",true);
 
         Tap("穿戴后自取外围物品"); Expect(PreopCheck.WorkspacePage.Zones);
@@ -2230,15 +2230,17 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
         yield return FindRig();
         if(File.ReadAllText(Marker).Trim()=="procedure")
         {
-            stage="S04 start guided session from hall";
+            bool independent=Environment.GetCommandLineArgs().Contains("-shuqiIndependent");
+            stage="S04 start "+(independent?"independent":"guided")+" session from hall";
             hall.ShowHome();
+            if(independent) hall.SelectMode("自主练习");
             yield return Click(Button("StartSurgery"));
             Check(TrainingSession.Current,"Hall did not start");
             float deadline=Time.realtimeSinceStartup+12f;
             while(SceneManager.GetActiveScene().name!="小手术操作室" && Time.realtimeSinceStartup<deadline) yield return null;
             Check(SceneManager.GetActiveScene().name=="小手术操作室","Procedure scene load timeout");
             yield return FindRig();
-            Check(TrainingSession.Current && TrainingSession.Current.Record.mode=="引导学习","Start button did not transfer session");
+            Check(TrainingSession.Current && TrainingSession.Current.Record.mode==(independent?"自主练习":"引导学习"),"Start button did not transfer session");
             Pass(stage);
             yield return CheckIntake();
             yield return CheckHistory();
@@ -2273,6 +2275,7 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
             Check(offset>0 && offset<hall.detailScroll.viewport.rect.height,"Scroll skipped events");
             Button("ScrollUp").onClick.Invoke();
             Capture("op-review",true); Pass(stage);
+            yield return ReviewChecks();
             yield return CheckConsentRefusal();
             FinishTests();
             yield break;

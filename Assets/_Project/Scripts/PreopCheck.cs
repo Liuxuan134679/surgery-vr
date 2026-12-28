@@ -139,6 +139,7 @@ namespace ShuQi.VR
             if(!intake.Record(Step,"开始病史、用药与过敏问询","流程")) return false;
             CurrentStage=Stage.S07;
             Show(Page.Menu);
+            Checkpoint(2);
             return true;
         }
 

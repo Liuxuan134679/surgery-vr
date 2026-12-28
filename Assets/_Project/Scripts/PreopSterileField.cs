@@ -56,6 +56,14 @@ namespace ShuQi.VR
             { intake.Notice("请检查示教镊子、标记顺序、教学时长与标签配置。",true); return; }
             if(!intake.Record("S19","床旁接收镊子 "+ledger[2].id+"，开始术区覆盖示教","流程")) return;
             CurrentStage=Stage.S19;
+            SetupFieldStand();
+            CreateSwabStation();
+            ShowField();
+            Checkpoint(4);
+        }
+
+        void SetupFieldStand()
+        {
             // 降低近距离白色示教区与金属器械的过曝。
             surgicalSpotLight.intensity=.8f;
             markerPen.gameObject.SetActive(false);
@@ -64,6 +72,10 @@ namespace ShuQi.VR
             fieldStand.position=intake.bedsideStand.position+new Vector3(.27f,0,-.36f);
             ledger[2].item.gameObject.SetActive(false);
             Forceps=CreateForceps();
+        }
+
+        void CreateSwabStation()
+        {
             swabStation=new GameObject("SwabStation");
             swabStation.transform.SetParent(fieldStand,false);
             var station=swabStation.transform;
@@ -82,7 +94,6 @@ namespace ShuQi.VR
             pool.gameObject.SetActive(false);
             spot=Disc(operationSiteRoot,"TrainingTarget",SitePoint(0,0,.002f),.046f,Gold);
             spot.gameObject.SetActive(false);
-            ShowField();
         }
 
         Vector3 SitePoint(float x,float z,float extra)=>operationSiteRoot.TransformPoint(x,SurfaceHeight(x,z)+extra,z);
