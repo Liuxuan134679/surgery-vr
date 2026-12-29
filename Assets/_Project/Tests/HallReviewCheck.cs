@@ -20,6 +20,31 @@ public sealed partial class HallRuntimeCheck
             Check(button.isActiveAndEnabled && button.interactable,"Blocked "+key);
             button.onClick.Invoke();
         }
+        stage="S62 category totals isolate practice, repeated stitches, skipped deep layer and S59 sign-off";
+        var example=new TrainingRecord { practiceBatch=6 };
+        void Entry(string step,string kind,string detail="") =>
+            example.events.Add(new TrainingEvent { step=step,kind=kind,message=detail });
+        Entry("S05","错误");
+        Entry("S41","不适用");
+        Entry("S42","完成","表层 1 A");
+        Entry("S42","完成","表层 1 B");
+        Entry("S42","完成","表层 2 A");
+        Entry("S42","错误"); Entry("S42","异常"); Entry("S42","返工");
+        Entry("S42","纠正"); Entry("S42","求助");
+        var rows=TrainingSummary.Build(example,out bool skipped);
+        var tools=rows[TrainingSummary.Category(42)];
+        Check(skipped && rows.Sum(x=>x.required)==8 && rows.Sum(x=>x.done)==0 &&
+            rows.Sum(x=>x.errors)==1 && tools.errors==1 && tools.issues==2 && tools.corrections==1 && tools.helps==1,
+            "Mixed steps or repeated substeps in summary");
+        Entry("S42","完成","表层 3 A");
+        Check(TrainingSummary.Build(example,out _).Sum(x=>x.done)==1,"Three distinct stitches not counted");
+        example.practiceBatch=7;
+        Entry("S59","完成");
+        Check(TrainingSummary.Build(example,out _).Sum(x=>x.done)==0,"Unsigned followup counted");
+        Entry("S59","结束");
+        Check(TrainingSummary.Build(example,out _).Sum(x=>x.done)==1,"Signed followup missing");
+        Pass(stage);
+
         stage="S60 saved screenshots, actual AutoHand tool samples, replay and error navigation";
         var fromDisk=JsonUtility.FromJson<TrainingArchive>(File.ReadAllText(Path.Combine(HallRecords.SaveDirectory,"sessions.json"))).records.Last();
         Check(fromDisk.id==original.id && fromDisk.checkpoints.Count==7,"Missing snapshots");
@@ -102,6 +127,8 @@ public sealed partial class HallRuntimeCheck
             Check(ui && !ui.Busy && ui.RecordingStep==point.First && !TrainingSession.Current.IsLoading,
                 "Wrong entry "+point.First+" / "+ui?.RecordingStep+" "+ui?.note.text);
             var p=ui.preop;
+            if(batch==5 || batch==6) CheckCart(ui);
+            else CheckStation(batch==1?ui.chartStand:batch==3?p.preparationStand:ui.bedsideStand,ui.panel.transform);
             if(batch>=3) Check(p.SignInCompleted && p.AllSignInItemsValid && p.PackSerial==point.pack && p.inkTrail.positionCount==point.ink.Length,
                 "Missing sign-in prerequisites "+p.SignInCompleted+" "+p.PackSerial+"/"+point.pack+" ink "+p.inkTrail.positionCount+"/"+point.ink.Length+
                 " "+string.Join(" ",Enumerable.Range(0,5).Select(i=>p.GetSignInPrereqError(i,out _)))+" panel "+ui.description.text);

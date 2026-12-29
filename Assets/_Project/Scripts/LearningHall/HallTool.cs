@@ -21,19 +21,20 @@ namespace ShuQi.VR
         Hand handoverCandidate;
         float stableTime, rotationTime, restOpening;
         bool placedNotified;
-        Color slotColor;
+        Material slotMaterial;
+        Color slotColor,shownColor;
 
         void Awake()
         {
             Grab=GetComponent<Grabbable>(); body=GetComponent<Rigidbody>();
             if(jaws) restOpening=jaws.GetBlendShapeWeight(0);
             Grab.OnBeforeGrabEvent+=OnBeforeGrab; Grab.OnGrabEvent+=OnGrab; Grab.OnReleaseEvent+=OnRelease;
-            if(slotRenderer) { slotColor=slotRenderer.material.color; }
+            if(slotRenderer) { slotMaterial=slotRenderer.material; shownColor=slotColor=slotMaterial.color; }
         }
         void OnDestroy()
         {
             if(Grab) { Grab.OnBeforeGrabEvent-=OnBeforeGrab; Grab.OnGrabEvent-=OnGrab; Grab.OnReleaseEvent-=OnRelease; }
-            if(slotRenderer) Destroy(slotRenderer.material);
+            if(slotMaterial) Destroy(slotMaterial);
         }
         void OnBeforeGrab(Hand hand, Grabbable grab)
         {
@@ -95,7 +96,8 @@ namespace ShuQi.VR
             bool resting=!held && body.velocity.magnitude<.15f && body.angularVelocity.magnitude<1;
             stableTime=resting?stableTime+Time.deltaTime:0;
             AtHome=near && stableTime>.4f;
-            if(slotRenderer) slotRenderer.material.color=AtHome?new Color(.12f,.35f,.30f):held?new Color(.65f,.4f,.1f):slotColor;
+            Color target=AtHome?new Color(.12f,.35f,.30f):held?new Color(.65f,.4f,.1f):slotColor;
+            if(slotMaterial && target!=shownColor) slotMaterial.color=shownColor=target;
             if(stableTime>.4f && !placedNotified && hall)
             {
                 if(AtHome)

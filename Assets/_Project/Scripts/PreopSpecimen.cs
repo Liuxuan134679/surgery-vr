@@ -6,7 +6,7 @@ namespace ShuQi.VR
     public sealed partial class PreopCheck
     {
         Transform specimenJar,specimenLid,specimenLabel;
-        string packedId,formId,caseOwner,caseSite;
+        string packedId,formId,caseName,caseBirth,caseSite;
         bool labelConflict;
         int readBack;
         public bool SentForReview { get; private set; }
@@ -16,12 +16,13 @@ namespace ShuQi.VR
         bool MatchesSpecimen=>Specimen && Specimen.parent==specimenJar && Specimen.name==SpecimenId &&
             specimenJar.gameObject.activeInHierarchy && specimenLabel.gameObject.activeInHierarchy &&
             specimenLid.gameObject.activeInHierarchy && LabelId==SpecimenId && formId==SpecimenId &&
-            caseOwner==intake.patientName+" "+intake.birthDate && caseSite==intake.plannedSite;
+            caseName==intake.patientName && caseBirth==intake.birthDate && caseSite==intake.plannedSite;
 
         void PackSpecimen()
         {
             packedId=formId=SpecimenId;
-            caseOwner=intake.patientName+" "+intake.birthDate;
+            caseName=intake.patientName;
+            caseBirth=intake.birthDate;
             caseSite=intake.plannedSite;
             inDish=false;
             Specimen.SetParent(specimenJar,true);
@@ -29,7 +30,6 @@ namespace ShuQi.VR
             specimenLid.gameObject.SetActive(true);
             specimenLabel.gameObject.SetActive(true);
             prepBench.Label(specimenLabel,Stamp,.115f,new Vector3(0,0,-.003f),0).fontSize=36;
-            intake.Nurse();
         }
 
         void UpdateLabelCheck()
@@ -82,7 +82,7 @@ namespace ShuQi.VR
                 intake.Content("四项读回完成","护士    「容器已封装，申请单与标本一致。」\n编号    "+Stamp+"\n病理结果待回报。","无需触碰容器外侧。","确认送检");
                 return;
             }
-            string value=readBack==0?caseOwner:readBack==1?caseSite:readBack==2?"上背部浅表肿物":Stamp;
+            string value=readBack==0?caseName+" "+caseBirth:readBack==1?caseSite:readBack==2?"上背部浅表肿物":Stamp;
             string source=readBack==0?intake.patientName+" "+intake.birthDate:readBack==1?intake.plannedSite:readBack==2?"上背部浅表肿物":formId.Substring(0,11);
             intake.Content("护士封装    "+CheckLabelTitle()+"    "+(readBack+1)+" / 4",
                 "容器标签    "+value+"\n申请记录    "+source+"\n标本编号    "+Stamp,

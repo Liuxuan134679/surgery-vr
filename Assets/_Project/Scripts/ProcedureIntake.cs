@@ -80,7 +80,7 @@ namespace ShuQi.VR
 
         void Awake()
         {
-            nurseRest=nurseHead.localRotation;
+            if(nurseHead) nurseRest=nurseHead.localRotation;
             if(!preop) preop=GetComponent<PreopCheck>();
             if(!preop) preop=gameObject.AddComponent<PreopCheck>();
             preop.intake=this;
@@ -156,7 +156,7 @@ namespace ShuQi.VR
                     if(!Match) { Block(); return; }
                     if(option!=0)
                     {
-                        if(Record(Fields[Field]+"申请复核","求助")) { Nod(); Notice("护士    「已复查，请再比对这一项。」"); }
+                        if(Record(Fields[Field]+"申请复核","求助")) { Nurse(); Notice("护士    「已复查，请再比对这一项。」"); }
                         return;
                     }
                     if(!Record(Fields[Field]+"已核对")) return;
@@ -170,14 +170,14 @@ namespace ShuQi.VR
                     else if(Field==1) bandBirthDate=birthDate;
                     else if(Field==2) statedProcedure=plannedProcedure;
                     else statedSite=plannedSite;
-                    Nod(); Show(Page.Ask); Notice("护士    「已按模拟病例重新核实，请从问询开始复核。」");
+                    Nurse(); Show(Page.Ask); Notice("护士    「已按模拟病例重新核实，请从问询开始复核。」");
                     break;
                 case Page.Readback:
                     if(option==1) { Show(Page.Ask); return; }
                     if(!Eligible) { Notice("病例资料已失效。请暂停并请求指导。",true); return; }
                     int conflict=bandName!=patientName?0:bandBirthDate!=birthDate?1:statedProcedure!=plannedProcedure?2:statedSite!=plannedSite?3:-1;
                     if(conflict>=0) { Field=conflict; Block(); return; }
-                    if(Record("身份两项、拟行手术与部位已读回，护士已确认","完成")) { Nod(); Show(Page.Finished); }
+                    if(Record("身份两项、拟行手术与部位已读回，护士已确认","完成")) { Nurse(); Show(Page.Finished); }
                     break;
                 case Page.Finished:
                     if(option==1) { rig.ReturnToHall(); return; }
@@ -218,21 +218,22 @@ namespace ShuQi.VR
 
         IEnumerator GoToBed() => MoveTo(bedsideStand,bedsidePanel.position,bedsidePanel.rotation,()=>Show(Page.Ask));
 
-        void Nod()
+        public void Nurse()
         {
+            if(!nurseHead) return;
             if(gesture!=null) StopCoroutine(gesture);
             gesture=StartCoroutine(NodMotion());
         }
         IEnumerator NodMotion()
         {
             float time=0;
-            while(time<.75f)
+            while(nurseHead && time<.75f)
             {
                 if(!HallRigUI.GameplayPaused) time+=Time.deltaTime;
                 nurseHead.localRotation=nurseRest*Quaternion.Euler(Mathf.Sin(time/.75f*Mathf.PI)*20,0,0);
                 yield return null;
             }
-            nurseHead.localRotation=nurseRest;
+            if(nurseHead) nurseHead.localRotation=nurseRest;
             gesture=null;
         }
 
@@ -293,7 +294,6 @@ namespace ShuQi.VR
             return false;
         }
 
-        public void Nurse() => Nod();
 
         public void Notice(string message,bool alert=false)
         {

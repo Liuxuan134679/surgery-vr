@@ -91,7 +91,7 @@ namespace ShuQi.VR
             }
             rot=stand.rotation;
             // 手卫生位避开水池挡板，离室位避开门板。
-            center=stand.position+rot*new Vector3(0,stand==intake.hygieneStand?1.66f:1.51f,stand==intake.exitStand?.80f:1.10f);
+            center=stand.position+rot*new Vector3(0,stand==intake.hygieneStand?1.66f:1.51f,stand==intake.exitStand?1.02f:1.10f);
         }
 
         // 仅在淡出成功、双手为空时交接站位。记录失败留在原页面。
@@ -264,7 +264,11 @@ namespace ShuQi.VR
                     if(!BothGloved) { intake.Notice("请将"+(!gloved[0]?"左手":"右手")+"伸入同侧提示区。",true); return; }
                     Travel(Stage.S17,()=>{
                         gloveArea.gameObject.SetActive(false);
-                        if(ledger==null) SetUpCount();
+                        if(ledger==null)
+                        {
+                            SetUpCount();
+                            Offer(ledger[0]);
+                        }
                     });
                     break;
                 case Stage.S17:

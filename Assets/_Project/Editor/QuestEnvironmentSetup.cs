@@ -32,6 +32,18 @@ namespace ShuQi.Editor
     public static class QuestEnvironmentSetup
     {
         public const string ScenePath = "Assets/_Project/Scenes/学习大厅.unity";
+        internal const string ProcedurePath = "Assets/_Project/Scenes/小手术操作室.unity";
+        internal const string FollowupPath = "Assets/_Project/Scenes/复诊室.unity";
+        internal static string[] TrainingScenes => new[] { ScenePath, ProcedurePath, FollowupPath };
+
+        internal static void IncludeTrainingScenes()
+        {
+            var paths = TrainingScenes;
+            var extra = EditorBuildSettings.scenes.Where(scene => !paths.Contains(scene.path));
+            EditorBuildSettings.scenes = paths.Where(File.Exists)
+                .Select(path => new EditorBuildSettingsScene(path, true)).Concat(extra).ToArray();
+        }
+
         const string SettingsRoot = "Assets/_Project/Settings";
         const string PipelinePath = SettingsRoot + "/QuestURP.asset";
         const string ReportRoot = "Builds/Reports";
@@ -48,7 +60,7 @@ namespace ShuQi.Editor
             ConfigureXR(BuildTargetGroup.Android);
             ConfigureXR(BuildTargetGroup.Standalone);
             if (!File.Exists(ScenePath)) CreateValidationScene();
-            EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
+            IncludeTrainingScenes();
             AssetDatabase.SaveAssets();
             Validate();
             Debug.Log("SHUQI_ENVIRONMENT_CONFIGURED");
@@ -348,7 +360,9 @@ namespace ShuQi.Editor
         {
             Validate();
             Directory.CreateDirectory("Builds/Android");
-            var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions { scenes = new[] { ScenePath }, locationPathName = "Builds/Android/ShuQiVR-Quest3-Development.apk", target = BuildTarget.Android, options = BuildOptions.Development });
+            var scenes = TrainingScenes;
+            foreach (var path in scenes) Require(File.Exists(path), "Missing training scene " + path);
+            var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions { scenes = scenes, locationPathName = "Builds/Android/ShuQiVR-Quest3-Development.apk", target = BuildTarget.Android, options = BuildOptions.Development });
             File.WriteAllText(ReportRoot + "/android-build.txt", "Result: " + report.summary.result + "\nBytes: " + report.summary.totalSize + "\nErrors: " + report.summary.totalErrors + "\nWarnings: " + report.summary.totalWarnings + "\nDuration: " + report.summary.totalTime + "\n");
             Require(report.summary.result == BuildResult.Succeeded, "Android build failed; inspect Unity build log");
             Debug.Log("SHUQI_ANDROID_BUILD_PASS");

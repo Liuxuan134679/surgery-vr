@@ -119,16 +119,67 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
         if(isLeft) { left.devicePosition=p; left.deviceRotation=r; } else { right.devicePosition=p; right.deviceRotation=r; }
         Queue();
     }
+    // Check the tracked camera and the physical player after input resumes, not QuestRig's root.
+    void CheckStation(Transform stand,Transform panel)
+    {
+        var player=rig.player;
+        var eye=player.headCamera.transform;
+        var offset=Vector3.ProjectOnPlane(eye.position-stand.position,Vector3.up);
+        var heading=Vector3.ProjectOnPlane(eye.forward,Vector3.up);
+        float yaw=Vector3.Angle(heading,stand.forward);
+        var local=Quaternion.Inverse(stand.rotation)*(panel.position-stand.position);
+        Check(player.useMovement && offset.magnitude<.06f && Vector3.Distance(player.body.position,stand.position)<.06f && yaw<1f,
+            stand.name+" after fade: eye "+eye.position+" body "+player.body.position+" heading error "+yaw);
+        Check(local.z>.75f && local.z<2.4f && Mathf.Abs(local.x)<local.z*.45f &&
+            Mathf.Abs(panel.position.y-eye.position.y)<.55f && Vector3.Dot(panel.forward,stand.forward)>.9f,
+            stand.name+" panel outside forward view: "+local);
+        File.AppendAllText(Work+"/stations.txt",stand.name+" eye="+eye.position.ToString("F3")+" yawError="+yaw.ToString("F2")+" panel="+local.ToString("F3")+"\n");
+    }
+
+    void CheckCart(ProcedureIntake ui)
+    {
+        var cart=ui.preop.instrumentCartRoot;
+        CheckStation(cart.Find("PreparationInteraction/Spawn_InitialCount"),ui.panel.transform);
+        Check(!cart.Find("CountBoard_StaticUI").gameObject.activeInHierarchy,"Static cart sign obscures actions");
+    }
+
+    void CheckReach(params Transform[] targets)
+    {
+        var eye=rig.player.headCamera.transform;
+        foreach(var target in targets)
+        {
+            var d=Vector3.ProjectOnPlane(target.position-eye.position,Vector3.up);
+            Check(d.magnitude<.72f && Vector3.Dot(eye.forward,d)>0f,target.name+" outside standing reach "+d);
+        }
+    }
+
+    IEnumerator CheckHallStations()
+    {
+        stage="Hall entry, pitched turn, training reach and return";
+        CheckStation(hall.spawn,hall.uiRoot);
+        head.centerEyeRotation=head.deviceRotation=Quaternion.Euler(32f,51f,8f);
+        Queue();
+        yield return new WaitForSeconds(.15f);
+        hall.Reposition(hall.trainingStand);
+        yield return new WaitForSeconds(.35f);
+        CheckStation(hall.trainingStand,hall.uiRoot);
+        CheckReach(hall.tools.Select(item=>item.home).ToArray());
+        head.centerEyeRotation=head.deviceRotation=Quaternion.identity;
+        Queue();
+        yield return new WaitForSeconds(.15f);
+        hall.Reposition(hall.spawn);
+        yield return new WaitForSeconds(.35f);
+        CheckStation(hall.spawn,hall.uiRoot);
+        Pass(stage);
+    }
+
     IEnumerator FindRig()
     {
         foreach(var simulator in FindObjectsOfType<XRDeviceSimulator>()) simulator.gameObject.SetActive(false);
         rig=FindObjectOfType<HallRigUI>(); hall=FindObjectOfType<LearningHallController>();
         Check(rig,"Rig UI missing");
-        // In batch mode AutoHand's WaitForEndOfFrame never seeds the first head collision pose.
-        // The procedure room does this in its own entry sequence.
         if(Application.isBatchMode)
         {
-            if(hall) rig.player.SetPosition(rig.player.transform.position,rig.player.headCamera.transform.rotation);
             // Animated approach also waits for end-of-frame. Keep real grip and release inputs.
             rig.player.handLeft.grabType=rig.player.handRight.grabType=GrabType.InstantGrab;
         }
@@ -483,6 +534,7 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
         yield return new WaitForSeconds(.45f);
         Expect(ProcedureIntake.Page.Chart);
         File.WriteAllText(Work+"/intake.txt","Chart cam "+cam.position+" target "+ui.chartStand.position+" panel "+ui.panel.transform.position+" band "+ui.band.position);
+        CheckStation(ui.chartStand,ui.panel.transform);
         Capture("op-chart",true);
         Check(ui.diagram.GetComponentInChildren<BackDiagram>().GetComponent<CanvasRenderer>(),"Body diagram cannot render");
         Check(!ui.Moving && Distance(ui.chartStand)<.12f && ui.caseLabel.text.Contains("LIP-UB-01"),"Invalid entry pose or case");
@@ -515,6 +567,7 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
         File.AppendAllText(Work+"/intake.txt","\nBed cam "+cam.position+" target "+ui.bedsideStand.position+" panel "+ui.panel.transform.position+" forward "+cam.forward);
         Expect(ProcedureIntake.Page.Ask);
         Check(Mathf.Abs(cam.position.y-1.65f)<.04f,"Bedside camera height changed to "+cam.position.y);
+        CheckStation(ui.bedsideStand,ui.panel.transform);
         Check(Distance(ui.bedsideStand)<.12f && Vector3.Dot(cam.forward,ui.bedsideStand.forward)>.98f && !ui.Moving && !HallRigUI.GameplayPaused,"Bed relocation failed");
         Tap(1); Expect(ProcedureIntake.Page.Ask);
         yield return Press(); Expect(ProcedureIntake.Page.Band);
@@ -789,6 +842,7 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
         Check(!pre.SiteMarkCompleted && pre.CoveredCount==0,"Incomplete mark allowed completion");
         var pen=pre.markerPen;
         Check(pen && pen.penTip,"TeachingMarkerPen missing");
+        CheckReach(pen.transform,pre.lipomaAnchor);
         // Lift the empty hand away from the patient's back mesh into clear air above the marker stand before grabbing.
         var camEye=rig.player.headCamera.transform;
         Pose(false,camEye.position+camEye.rotation*new Vector3(.22f,-.32f,.34f),camEye.rotation);
@@ -935,6 +989,7 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
         Capture("op-s10-posture",true);
         Pass(stage);
 
+        CheckReach(pre.headSupportHome,pre.limbSupportHome,pre.coverHome,pre.headSupportSocket.transform,pre.limbSupportSocket.transform,pre.privacyCoverSocket.transform);
         stage="S10 PlacePoint supports, missing-one-support prompt and non-sterile privacy cover";
         rig.Pause(); yield return new WaitForSeconds(.1f);
         Check(!pre.headSupportSocket.enabled && !pre.limbSupportSocket.enabled && !pre.privacyCoverSocket.enabled,"S10 sockets stayed active while paused");
@@ -976,7 +1031,7 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
         record.elapsedSeconds=elapsed;
         yield return PressButton(Action(ui,"确认舒适并完成摆位"));
         Expect(PreopCheck.PositioningPage.Finished);
-        Check(pre.PositioningCompleted && pre.comfortConfirmed && ActionLabels(ui).SequenceEqual(new[]{"继续 S11 照明与工作区","返回大厅复盘"}),"S10 finished state invalid");
+        Check(pre.PositioningCompleted && pre.comfortConfirmed && ActionLabels(ui).SequenceEqual(new[]{"继续 S11 工作区核查","返回大厅复盘"}),"S10 finished state invalid");
         Capture("op-s10-done",true);
         var archive=JsonUtility.FromJson<TrainingArchive>(File.ReadAllText(Path.Combine(HallRecords.SaveDirectory,"sessions.json")));
         var saved=archive.records.Single(r=>r.id==id);
@@ -996,7 +1051,7 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
         int Count(string step,string kind)=>record.events.Count(e=>e.step==step && e.kind==kind);
         void Expect(PreopCheck.WorkspacePage p)=>Check(ui.Current==ProcedureIntake.Page.Handoff && pre.CurrentStage==PreopCheck.Stage.S11 && pre.CurrentWorkspace==p,"Expected S11 "+p+" got "+ui.Current+"/"+pre.CurrentStage+"/"+pre.CurrentWorkspace+" "+ui.note.text);
 
-        stage="S11 explicit continue, off-axis lamp grab, light-off and 3D beam-occlusion blocks";
+        stage="S11 automatic nurse lighting, no manual lamp control, 3D beam occlusion block";
         yield return new WaitForSeconds(.4f);
         Check(pre.CurrentStage==PreopCheck.Stage.S10 && pre.CurrentPositioning==PreopCheck.PositioningPage.Finished && !record.events.Any(e=>e.step=="S11"),"S11 auto-started");
         float elapsed=record.elapsedSeconds; record.elapsedSeconds=-20; int prior=record.events.Count;
@@ -1005,74 +1060,32 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
         record.elapsedSeconds=elapsed;
         yield return PressButton(Action(ui,"继续 S11"));
         Expect(PreopCheck.WorkspacePage.Adjust);
-        Check(Count("S11","流程")==1 && !pre.LightAimedAtLesion && pre.lightPowerOn,"S11 did not start with off-axis active lamp");
+        Check(Count("S11","流程")==1 && pre.LightingValid && pre.surgicalSpotLight.enabled && pre.LightSpotError<.002f,
+            "Nurse did not focus the light on entry");
+        Check(ActionLabels(ui).SequenceEqual(new[]{"下一步：分区","床高 +2.5cm","床高 -2.5cm"}) &&
+            !GameObject.Find("SurgicalLightHandle") && ui.description.text.Contains("护士已对准"),"Manual lamp interaction is still active");
         Capture("op-s11-initial",true);
-
-        // Before aiming light, advancing must be blocked.
         Tap("下一步：分区"); Expect(PreopCheck.WorkspacePage.Adjust);
-        Check(ui.note.text.Contains("对光未达标"),"Off-axis lamp was not blocked");
-
-        // Reach up and grab SurgicalLightHandle in open air, test held-item locks, then aim beam onto LipomaStateAnchor.
+        Check(ui.note.text.Contains("台高待校准"),"Automatic light bypassed the bed check");
         var hand=rig.player.handRight;
-        var handle=pre.lightHandle;
-        Pose(false,eye.position+eye.rotation*new Vector3(.20f,.18f,.38f),eye.rotation);
-        yield return new WaitForSeconds(.30f);
-        Vector3 handleSpawn=hand.palmTransform.position+hand.palmTransform.forward*.065f;
-        handle.transform.SetPositionAndRotation(handleSpawn,Quaternion.identity);
-        handle.body.position=handleSpawn; handle.body.rotation=Quaternion.identity;
-        handle.body.velocity=handle.body.angularVelocity=Vector3.zero;
-        Physics.SyncTransforms(); yield return new WaitForFixedUpdate();
-        hand.highlighter.ClearHighlights(); hand.highlighter.UpdateHighlight(true,true);
-        Grip(false,true);
-        float until=Time.realtimeSinceStartup+2.5f;
-        while((hand.holdingObj!=handle || !handle.GetHeldBy().Contains(hand)) && Time.realtimeSinceStartup<until) yield return null;
-        Check(hand.holdingObj==handle,"Controller grip did not grab SurgicalLightHandle");
-
-        // Aim the lamp straight at LipomaStateAnchor by pulling the handle onto the pivot->lesion ray.
-        float handleRadius=Mathf.Abs(pre.lightHandleSocket.localPosition.y);
-        Vector3 aimHandlePos=pre.lightHeadPivot.position+(pre.lipomaAnchor.position-pre.lightHeadPivot.position).normalized*handleRadius;
-        for(int i=0;i<4;i++)
-        {
-            Vector3 handleToCtrl=rig.rightController.position-handle.transform.position;
-            Pose(false,aimHandlePos+handleToCtrl,eye.rotation);
-            yield return new WaitForSeconds(.18f);
-        }
-        Check(pre.LightAimedAtLesion,"Holding and pulling SurgicalLightHandle did not aim beam at lesion (err="+pre.LightSpotError+")");
-
-        // Held-object lock: cannot adjust bed height or advance while still holding the lamp handle.
-        float bedBeforeHoldTry=pre.bedHeightOffset;
-        Tap("床高 -2.5cm");
-        Check(Mathf.Abs(pre.bedHeightOffset-bedBeforeHoldTry)<.0001f,"Bed moved while holding lamp handle");
-        Tap("下一步：分区"); Expect(PreopCheck.WorkspacePage.Adjust);
-        Check(ui.note.text.Contains("持物锁定"),"Step transition allowed while holding lamp handle");
-
-        Grip(false,false); yield return new WaitForSeconds(.25f);
-        Check(!handle.IsHeld() && pre.LightAimedAtLesion,"Released lamp handle lost aim");
-        Pose(false,eye.position+eye.rotation*new Vector3(.2f,-.25f,.4f),eye.rotation);
-        yield return new WaitForSeconds(.25f);
-        Check(ui.description.text.Contains("已对准上背病灶"),"Panel light summary did not live-refresh after hand cleared beam: "+ui.description.text);
-        Capture("op-s11-light-aimed",true);
-
-        // Lamp-off block.
-        Tap("测试关灯");
-        Check(!pre.lightPowerOn && !pre.surgicalSpotLight.enabled,"Lamp did not turn off");
-        Tap("下一步：分区"); Expect(PreopCheck.WorkspacePage.Adjust);
-        Check(ui.note.text.Contains("照明不足"),"Turned-off lamp was allowed");
-        Capture("op-s11-light-off",true);
-        Tap("开启无影灯");
-        Check(pre.lightPowerOn && pre.surgicalSpotLight.enabled,"Lamp did not turn back on");
 
         // Real 3D physical collider occlusion block along the light beam.
         var blocker=GameObject.CreatePrimitive(PrimitiveType.Cube);
         blocker.name="TemporaryBeamOccluder";
         blocker.transform.position=Vector3.Lerp(pre.lightHeadPivot.position,pre.lipomaAnchor.position,.55f);
         blocker.transform.localScale=new Vector3(.18f,.05f,.18f);
+        // Exercise the full hit buffer with exempt patient colliders and one real obstacle.
+        var exempt=new GameObject("IgnoredBeamColliders");
+        exempt.transform.position=blocker.transform.position;
+        exempt.transform.SetParent(pre.patientReferenceRoot,true);
+        for(int i=0;i<20;i++) exempt.AddComponent<SphereCollider>().radius=.025f;
         Physics.SyncTransforms();
         Check(pre.LightBeamOccluded && !pre.LightingValid,"3D collider in light beam was not detected as occlusion");
         Tap("下一步：分区"); Expect(PreopCheck.WorkspacePage.Adjust);
         Check(ui.note.text.Contains("视野被遮挡"),"Occluded light beam was allowed");
         Destroy(blocker); yield return null; Physics.SyncTransforms();
         Check(!pre.LightBeamOccluded && pre.LightingValid,"Removing beam occluder did not restore lighting");
+        Destroy(exempt);
         Pass(stage);
 
         stage="S11 synchronous bed height adjustment and left/right table reachability";
@@ -1090,6 +1103,7 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
             && Mathf.Abs((pre.headSupport.transform.position.y-headPadY0)-expectedDelta)<.0002f
             && Mathf.Abs((pre.limbSupport.transform.position.y-limbPadY0)-expectedDelta)<.0002f
             && Mathf.Abs((pre.lowerBodyCoverExpanded.transform.position.y-coverY0)-expectedDelta)<.0002f,"Bed, patient, supports, cover or wristband did not elevate synchronously");
+        Check(pre.LightingValid && pre.LightSpotError<.002f,"Lamp lost focus after bed height adjustment");
         Check(!pre.bedFootprint || Mathf.Abs(pre.bedFootprint.position.y-.06f)<.001f,"Bed floor blocker lifted off floor");
         float inkDist1=Vector3.Distance(pre.operationSiteRoot.TransformPoint(pre.inkTrail.GetPosition(pre.inkTrail.positionCount/2)),pre.lesionDome.position);
         Check(Mathf.Abs(inkDist1-inkDist0)<.0001f,"S09 surface mark drifted after bed height adjustment");
@@ -1099,6 +1113,7 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
         Check(ui.note.text.Contains("可达性待测"),"Unverified table reachability passed");
 
         // Left hand reaches InstrumentReachTarget on D_InstrumentCart; right hand reaches HandoffReachTarget on E_HandoffAndSharps.
+        CheckReach(pre.instrumentReachTarget,pre.handoffReachTarget);
         var leftHand=rig.player.handLeft;
         Vector3 lOff=rig.leftController.position-leftHand.palmTransform.position;
         Pose(true,pre.instrumentReachTarget.position+lOff,eye.rotation);
@@ -1319,6 +1334,7 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
     }
     IEnumerator GripPrep(Grabbable item)
     {
+        CheckReach(item.transform);
         var eye=rig.player.headCamera.transform;
         Pose(false,eye.position+eye.rotation*new Vector3(.18f,-.32f,.32f),eye.rotation);
         yield return new WaitForSeconds(.3f);
@@ -1366,6 +1382,22 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
         Log("Settled "+item.transform.position+" "+ui.description.text.Replace("\n"," / "));
     }
 
+    // Keep the same world pose while simulating a user away from the tracking origin.
+    void ShiftTrackingOrigin(Vector3 offset)
+    {
+        var player=rig.player;
+        player.trackingContainer.position-=player.trackingContainer.TransformVector(offset);
+        head.devicePosition+=offset;
+        head.centerEyePosition=head.devicePosition;
+        left.devicePosition+=offset;
+        right.devicePosition+=offset;
+        player.headCamera.transform.localPosition=head.devicePosition;
+        rig.leftController.localPosition=left.devicePosition;
+        rig.rightController.localPosition=right.devicePosition;
+        player.Recenter();
+        Queue();
+    }
+
     IEnumerator CheckPreparation()
     {
         var ui=FindObjectOfType<ProcedureIntake>();
@@ -1383,11 +1415,20 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
         Tap("前往备物台"); Expect(PreopCheck.Stage.S12);
         record.elapsedSeconds=original;
         pre.damagedPack=true;
+        var offset=new Vector3(1.6f,0f,9.8f);
+        var stand=pre.preparationStand;
+        var expectedEye=stand.position+Vector3.up*(eye.position.y-rig.player.body.position.y);
+        ShiftTrackingOrigin(offset);
         yield return PressButton(Action(ui,"前往备物台"));
         yield return new WaitForSeconds(.95f);
         Expect(PreopCheck.Stage.S13);
+        CheckStation(stand,ui.panel.transform);
+        Check(Vector3.Distance(eye.localPosition,head.devicePosition)<.1f && Vector3.Distance(eye.position,expectedEye)<.1f,
+            "S13 after fade: eye "+eye.position+" body "+rig.player.body.position+" expected "+expectedEye);
+        Pass("S12 to S13 with off-center tracking, facing preparation bench after movement resumes");
         Log("C eye "+eye.position+" table "+pre.Package.transform.position+" panel "+ui.panel.transform.position);
         Capture("op-s13",true);
+        ShiftTrackingOrigin(-offset);
         Tap("核对并交");Expect(PreopCheck.Stage.S13);
         Tap("退回更换");
         Check(pre.PackSerial==2 && !pre.PackTurned && pre.IssuedPrepPackCount==1,"Replacement not unique");
@@ -1445,6 +1486,7 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
         yield return PressButton(Action(ui,"前往器械台"));
         yield return new WaitForSeconds(.91f);
         Expect(PreopCheck.Stage.S17);
+        CheckCart(ui);
         Log("D eye "+eye.position+" slot "+pre.PlacementTarget+" delivery "+pre.CurrentItem.transform.position);
         Check(pre.CurrentItem.transform.position.y>pre.PlacementTarget.y-.013f,"Delivery item sunk below the blue tray");
         Capture("op-s17",true);
@@ -1476,6 +1518,7 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
             var tool=pre.CurrentItem;
             string id=pre.CurrentItemId;
             var dest=pre.PlacementTarget;
+            Check(Vector3.ProjectOnPlane(dest-eye.position,Vector3.up).magnitude<.72f,"Count slot out of reach: "+dest);
             Log("Grip "+id+" at "+tool.transform.position+" -> "+dest);
             yield return GripPrep(tool);
             if(number==0)
@@ -1499,10 +1542,12 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
                 Check(!pre.PreparationAreaUnlocked && !pre.S19Ready,"Revoked authorization still active");
                 Tap("返回床旁核查"); yield return new WaitForSeconds(.95f);
                 Expect(PreopCheck.Stage.S12);
+                CheckStation(ui.bedsideStand,ui.panel.transform);
                 Tap("读回：部位标记"); Tap("向护士读回确认"); Tap("后两项与提交"); Tap("完成首次核查");
                 yield return new WaitForSeconds(.55f);
                 Tap("继续准备"); yield return new WaitForSeconds(.95f);
                 Expect(PreopCheck.Stage.S17);
+                CheckCart(ui);
                 Check(pre.Counted==1 && pre.CurrentItem==second && pre.BothGloved && !pre.preparedSupplyPack.activeSelf
                     && pre.IssuedPrepPackCount==1,"Recheck lost count state or issued a new pack");
             }
@@ -1516,6 +1561,7 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
         pre.wrongProduct=true;
         Tap("返回床旁");yield return new WaitForSeconds(.95f);
         Expect(PreopCheck.Stage.S18);
+        CheckStation(ui.bedsideStand,ui.panel.transform);
         Tap("核对并接收");
         Check(!pre.ProductAccepted && ui.note.text.Contains("无法接收"),"Wrong label accepted");
         Capture("op-s18-mismatch",true);
@@ -1818,6 +1864,7 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
             yield return new WaitForSeconds(1.2f);
             Verify(p.HandedOver && !p.Handle.IsHeld(),"No receipt");
             Expect(PreopCheck.Stage.S27);
+            CheckStation(ui.bedsideStand,ui.panel.transform);
             yield return Regrip();
             Expect(PreopCheck.Stage.S28);
         }
@@ -1831,6 +1878,8 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
         Tap("继续 S27");
         yield return new WaitForSeconds(1.25f);
         Expect(PreopCheck.Stage.S27);
+        CheckCart(ui);
+        CheckReach(p.Handle.transform,p.Blade.transform);
         Tap("核对组装");
         var priorBlade=p.Blade.name;
         Capture("op-s27-cart",true,lookAt:p.Handle.transform);
@@ -1856,6 +1905,7 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
         Verify(p.Stopped,"No X06 on used tool");
         Tap("护士补发");yield return new WaitForSeconds(1.25f);
         Expect(PreopCheck.Stage.S27);
+        CheckCart(ui);
         Verify(!p.HandedOver && !p.LockedBlade,"Replacement still armed");
         yield return Snap();
         Verify(p.Contacts==1,"Blade replacement lost prior contacts");
@@ -1991,6 +2041,7 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
         {
             yield return new WaitForSeconds(1.3f);
             Expect(final?PreopCheck.Stage.S47:PreopCheck.Stage.S39);
+            CheckCart(ui);
             Verify(p.AuditTotal>=11 && p.AuditIndex==0,"No inherited inventory");
             Verify(!p.bedsideBoard.gameObject.activeSelf,"Bedside title overlaps count panel");
             ui.actions[1].onClick.Invoke();
@@ -2113,6 +2164,7 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
         stage="S40 route and material mismatch blocked";
         Tap("继续 S40");yield return new WaitForSeconds(1.3f);
         Expect(PreopCheck.Stage.S40);
+        CheckStation(ui.bedsideStand,ui.panel.transform);
         Tap(deep?"仅表层":"深层");Expect(PreopCheck.Stage.S40);
         Tap(deep?"深层":"仅表层");
         Tap(deep?"示教线 A":"示教线 B");Expect(PreopCheck.Stage.S40);
@@ -2228,6 +2280,7 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
         int freeAssembly=HallRecords.Progress.assembly.attempts,freeTransfer=HallRecords.Progress.transfer.attempts,freeCut=HallRecords.Progress.cutting.attempts;
         File.WriteAllText(Work+"/grab-pointer-result.txt","");
         yield return FindRig();
+        yield return CheckHallStations();
         if(File.ReadAllText(Marker).Trim()=="procedure")
         {
             bool independent=Environment.GetCommandLineArgs().Contains("-shuqiIndependent");
@@ -2260,6 +2313,7 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
             while(SceneManager.GetActiveScene().name!="学习大厅" && Time.realtimeSinceStartup<deadline) yield return null;
             Check(SceneManager.GetActiveScene().name=="学习大厅","Return to hall timed out");
             yield return FindRig();
+            CheckStation(hall.spawn,hall.uiRoot);
             var blocks=hall.detailText.GetComponentsInChildren<Text>();
             var review=string.Concat(blocks.Select(b=>b.text));
             Check(!TrainingSession.Current && hall.detailPage.activeSelf && HallRecords.Records.Last().status=="已完成"

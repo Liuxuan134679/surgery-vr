@@ -20,7 +20,7 @@ namespace ShuQi.Editor
     {
         static readonly string Work=Path.GetFullPath("Temp/LearningHallChecks");
         const string Request="Temp/LearningHallSetup.request";
-        const string ScenePath="Assets/_Project/Scenes/学习大厅.unity";
+        const string ScenePath=QuestEnvironmentSetup.ScenePath;
         const string RigPath="Assets/_Project/Prefabs/QuestRig.prefab";
         static Font font;
         static readonly Color Ink=new Color(.035f,.095f,.13f), Teal=new Color(.035f,.46f,.48f), Light=new Color(.78f,.9f,.9f);
@@ -96,7 +96,7 @@ namespace ShuQi.Editor
             feature=Group(root,"LearningHallFeatures").transform;
             var hall=feature.gameObject.AddComponent<LearningHallController>();
             hall.bench=Find(scene,"C_TrainingBench_ImportedModels"); hall.spawn=Find(scene,"Spawn_Learning");
-            hall.trainingStand=Group(feature,"Stand_Training").transform; hall.trainingStand.position=new Vector3(0,0,-.15f);
+            hall.trainingStand=Group(feature,"Stand_Training").transform; hall.trainingStand.position=new Vector3(.17f,0,.145f);
             ConfigureUI(scene,hall);
             ConfigureTools(scene,hall);
             SetupDrills(hall);
@@ -542,10 +542,11 @@ namespace ShuQi.Editor
             var setup=EditorSceneManager.GetSceneManagerSetup();
             try
             {
-                foreach(string name in new[]{"学习大厅","小手术操作室","复诊室"})
+                foreach(string path in QuestEnvironmentSetup.TrainingScenes)
                 {
-                    var scene=SceneManager.GetSceneByName(name); bool opened=!scene.isLoaded;
-                    if(opened) scene=EditorSceneManager.OpenScene("Assets/_Project/Scenes/"+name+".unity",OpenSceneMode.Additive);
+                    var name=Path.GetFileNameWithoutExtension(path);
+                    var scene=SceneManager.GetSceneByPath(path); bool opened=!scene.isLoaded;
+                    if(opened) scene=EditorSceneManager.OpenScene(path,OpenSceneMode.Additive);
                     var rig=Find(scene,"QuestRig"); Require(rig,"Rig missing: "+name);
                     Require(rig.GetComponentsInChildren<HallRigUI>(true).Length==1,"UI rig missing/duplicated: "+name);
                     Require(rig.GetComponentsInChildren<EventSystem>(true).Length==1,"EventSystem missing/duplicated: "+name);
@@ -639,7 +640,7 @@ namespace ShuQi.Editor
                                         && p.lowerBodyCoverExpanded && p.lowerBodyCoverExpanded.transform.IsChildOf(p.patientReferenceRoot),"S10 supports or privacy cover incomplete");
                                     if(p.lightHeadPivot)
                                     {
-                                        Require(p.surgicalBed && p.lightHandle && p.surgicalSpotLight && p.instrumentReachTarget && p.handoffReachTarget,"S11 light handle, bed or reach targets incomplete");
+                                        Require(p.surgicalBed && p.lipomaAnchor && p.surgicalSpotLight && p.instrumentReachTarget && p.handoffReachTarget,"S11 automatic light target, bed or reach targets incomplete");
                                         if(p.preparationArea)
                                         {
                                             Require(p.preparationStand && p.preparedSupplyPack && p.preparationReadyBeacon
@@ -706,9 +707,10 @@ namespace ShuQi.Editor
             var reports=new List<string>();
             try
             {
-                foreach(string name in new[]{"学习大厅","小手术操作室","复诊室"})
+                foreach(string scenePath in QuestEnvironmentSetup.TrainingScenes)
                 {
-                    var scene=EditorSceneManager.OpenScene("Assets/_Project/Scenes/"+name+".unity",OpenSceneMode.Single);
+                    var name=Path.GetFileNameWithoutExtension(scenePath);
+                    var scene=EditorSceneManager.OpenScene(scenePath,OpenSceneMode.Single);
                     foreach(var root in scene.GetRootGameObjects()) foreach(var ray in root.GetComponentsInChildren<GraphicRaycaster>(true)) ray.blockingMask=UIBlockingMask();
                     var existing=Find(scene,"RoomBakedReflection");
                     var probe=existing?existing.GetComponent<ReflectionProbe>():new GameObject("RoomBakedReflection").AddComponent<ReflectionProbe>();

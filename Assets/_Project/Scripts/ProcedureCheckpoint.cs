@@ -37,18 +37,19 @@ namespace ShuQi.VR
         {
             if(r==null || r.practiceBatch!=0 || batch<1 || batch>7 || r.checkpoints==null) return null;
             var p=r.checkpoints.Find(x=>x!=null && x.batch==batch);
-            if(p==null || p.version!=1 || p.owner!=r.id || p.risks==null || string.IsNullOrEmpty(p.patient) ||
-               string.IsNullOrEmpty(p.birth) || !r.events.Exists(e=>e.step==p.First)) return null;
-            bool Done(string step,string text="")=>r.events.Exists(e=>e.step==step && e.kind=="完成" && e.message.Contains(text));
-            if(batch>=2 && !Done(Code(Starts[batch]-1))) return null;
-            if(batch>=3 && (p.ink==null || p.ink.Length<5 || p.pack<1 || !Done("S12") || Mathf.Abs(p.height)>.1f)) return null;
+            if(p==null) return null;
+            string first=p.First;
+            if(p.version!=1 || p.owner!=r.id || p.risks==null || string.IsNullOrEmpty(p.patient) ||
+               string.IsNullOrEmpty(p.birth) || !r.events.Exists(e=>e.step==first)) return null;
+            if(batch>=2 && !r.Completed(Code(Starts[batch]-1))) return null;
+            if(batch>=3 && (p.ink==null || p.ink.Length<5 || p.pack<1 || !r.Completed("S12") || Mathf.Abs(p.height)>.1f)) return null;
             if(batch>=4 && (p.items?.Length!=9 || p.revisions?.Length!=9 || p.items.Distinct().Count()!=9 ||
                p.items.Any(string.IsNullOrWhiteSpace) || p.retiredIds==null || p.retiredIds.Length!=p.retiredNames?.Length ||
-               !Done("S17") || !Done("S18"))) return null;
-            if(batch>=5 && !Done("S26")) return null;
-            if(batch>=6 && (!Done("S36","SP-"+r.id) || !Done("S38") || string.IsNullOrEmpty(p.firstGauze))) return null;
+               !r.Completed("S17") || !r.Completed("S18"))) return null;
+            if(batch>=5 && !r.Completed("S26")) return null;
+            if(batch>=6 && (!r.Completed("S36","SP-"+r.id) || !r.Completed("S38") || string.IsNullOrEmpty(p.firstGauze))) return null;
             if(batch>=7 && (string.IsNullOrEmpty(p.firstAudit) || string.IsNullOrEmpty(p.finalAudit) ||
-               !Done("S39",p.firstAudit) || !Done("S47",p.finalAudit) || p.needles==null ||
+               !r.Completed("S39",p.firstAudit) || !r.Completed("S47",p.finalAudit) || p.needles==null ||
                p.needles.Length<(p.deep?4:3) || p.needles.Length!=p.assisted?.Length)) return null;
             return p;
         }

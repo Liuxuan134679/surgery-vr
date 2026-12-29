@@ -77,7 +77,16 @@ namespace ShuQi.VR
             var board=countBench.Shape("CountReadout",new Vector3(0,.164f,.485f),new Vector3(.62f,.11f,.016f),Navy);
             countLabel=countBench.Label(board.transform,"",.59f,new Vector3(0,0,-.01f),0);
             countLabel.fontSize=17;
-            Offer(ledger[0]);
+        }
+
+        // 正常清点与重练复原使用同一放置规则，复原时不触发逐件递送。
+        void LockCountSlot(CountSlot row)
+        {
+            Put(row.item,row.target,Quaternion.identity,true);
+            row.item.GetComponent<BoxCollider>().enabled=false;
+            row.placed=true;
+            Tint(row.tile,Mint);
+            Counted++;
         }
 
         void Offer(CountSlot row)
@@ -141,11 +150,7 @@ namespace ShuQi.VR
                 placementFailed=true;
                 return;
             }
-            Put(item,pending.target,Quaternion.identity,true);
-            item.GetComponent<BoxCollider>().enabled=false;
-            pending.placed=true;
-            Tint(pending.tile,Mint);
-            Counted++;
+            LockCountSlot(pending);
             if(Counted<ledger.Length) Offer(ledger[Counted]);
             else pending=null;
             ShowPreparation();

@@ -15,13 +15,13 @@ namespace ShuQi.Editor
     [InitializeOnLoad]
     public static class ProcedureRoomBuilder
     {
-        const string ScenePath="Assets/_Project/Scenes/小手术操作室.unity";
-        const string HallPath="Assets/_Project/Scenes/学习大厅.unity";
+        const string ScenePath=QuestEnvironmentSetup.ProcedurePath;
+        const string HallPath=QuestEnvironmentSetup.ScenePath;
         const string Imported="Assets/_Project/art/VRProjects";
         const string Art="Assets/_Project/art/ProcedureRoom";
         const string Request="Temp/ShuqiProcedureRoom.request";
         const string Reports="D:/CGJ/outputs/shuqi_procedure_room";
-        const string PatientPath=Imported+"/清华老女人/lao-QingHuaJiZhu.fbx";
+        const string PatientPath=Imported+"/mode woman/lao-QingHuaJiZhu.fbx";
         const string SinkPath=Imported+"/OperatingRoom/ss-wash.FBX";
         const string NeedlePath=Imported+"/!Prepare Test/!Workspace/Arts/Model/Instrument/SurgicalTools/Models/StitchesNeedle.fbx";
         static Font font;
@@ -125,8 +125,8 @@ namespace ShuQi.Editor
             Standpoint(stands,"Spawn_Chart",new Vector3(2.70f,0,1.17f),0,"A 病历观察位");
             Standpoint(stands,"Spawn_Preparation",new Vector3(-2.73f,0,-.05f),0,"C 备物与穿戴");
             Standpoint(stands,"Spawn_HandHygiene",new Vector3(-2.73f,0,1.95f),0,"C 手卫生位");
-            Standpoint(stands,"Spawn_Operator",new Vector3(.02f,0,.40f),90,"B 床旁操作位");
-            Standpoint(stands,"Spawn_Exit",new Vector3(2.52f,0,-2.12f),180,"F 离室交接位");
+            Standpoint(stands,"Spawn_Operator",new Vector3(.20f,0,.42f),90,"B 床旁操作位");
+            Standpoint(stands,"Spawn_Exit",new Vector3(2.52f,0,-1.90f),180,"F 离室交接位");
             var rig=scene.GetRootGameObjects().FirstOrDefault(o=>o.name=="QuestRig");
             if(!rig)rig=(GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/QuestRig.prefab"),scene);
             Require(rig,"Missing QuestRig prefab");rig.transform.SetPositionAndRotation(new Vector3(2.70f,0,1.17f),Quaternion.identity);

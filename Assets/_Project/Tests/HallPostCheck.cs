@@ -80,6 +80,7 @@ public sealed partial class HallRuntimeCheck
         Tap("确认复述");
         yield return new WaitForSeconds(1.35f);
         Check(p.CurrentStage==PreopCheck.Stage.S57 && !ui.Busy,"Did not return to chart");
+        CheckStation(ui.chartStand,ui.panel.transform);
         Pass(stage);
 
         stage="S57 record requires all fields, rejects real mismatch and failed submit";
@@ -105,6 +106,7 @@ public sealed partial class HallRuntimeCheck
         Tap("提交记录");
         yield return new WaitForSeconds(1.35f);
         Check(p.CurrentStage==PreopCheck.Stage.S58 && !ui.Busy && record.events.Single(e=>e.step=="S57" && e.kind=="完成").message.Contains(id),"Missing S57 handoff");
+        CheckStation(ui.exitStand,ui.panel.transform);
         Pass(stage);
 
         stage="S58 unresolved distress, failed handoff retry and unique exit";
@@ -137,6 +139,7 @@ public sealed partial class HallRuntimeCheck
         Check(record.events.Count(e=>e.step==(record.practiceBatch==7?"S48":"S05") && e.kind=="场景")==1 &&
             record.events.Count(e=>e.step=="S59" && e.kind=="场景")==1,"Wrong arrival event");
         var canvas=v.transform.Find("FollowupBriefingPanel_LayoutPlaceholder/FollowupCanvas");
+        CheckStation(v.transform.Find("D_PlayerStandpoints/Spawn_Followup"),canvas);
         Button Card(string label,int index=0)
         {
             var card=canvas.Find("ActionCard_"+index).GetComponent<Button>();
@@ -171,6 +174,7 @@ public sealed partial class HallRuntimeCheck
         yield return new WaitForSeconds(1.4f);
         var patch=v.transform.Find("B_BackExaminationArea/CarePlanLabel").GetComponent<Button>();
         var stand=v.transform.Find("D_PlayerStandpoints/Spawn_BackReview");
+        CheckStation(stand,canvas);
         var delta=rig.player.headCamera.transform.position-stand.position;
         Check(patch.gameObject.activeInHierarchy && new Vector2(delta.x,delta.z).magnitude<.25f,"Back station not reached");
         Tap("核对完成",1);

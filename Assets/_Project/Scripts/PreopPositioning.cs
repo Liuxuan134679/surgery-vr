@@ -90,13 +90,13 @@ namespace ShuQi.VR
                     lowerBodyCoverExpanded.SetActive(false);
             }
 
-            // 床旁摆位备品台（紧邻标记笔托右后侧，腰部高度，不挡 UI 射线）
+            // 床旁摆位备品台（术者右前方，腰部高度，不挡 UI 射线）
             var stand=area.Find("BedsideSupplyStand");
             if(!stand)
             {
                 stand=new GameObject("BedsideSupplyStand").transform;
                 stand.SetParent(area,false);
-                stand.position=new Vector3(.32f,0f,-.42f);
+                stand.position=intake.bedsideStand.TransformPoint(.435f,0,.135f);
 
                 var post=GameObject.CreatePrimitive(PrimitiveType.Cylinder);
                 RemoveCollider(post);
@@ -109,13 +109,13 @@ namespace ShuQi.VR
                 var foot=new GameObject("SupplyStandFootprint");
                 foot.transform.SetParent(stand,false);
                 foot.transform.localPosition=new Vector3(0f,.06f,0f);
-                foot.AddComponent<BoxCollider>().size=new Vector3(.30f,.12f,.44f);
+                foot.AddComponent<BoxCollider>().size=new Vector3(.24f,.12f,.42f);
 
                 var top=GameObject.CreatePrimitive(PrimitiveType.Cube);
                 top.name="TrayTop";
                 top.transform.SetParent(stand,false);
                 top.transform.localPosition=new Vector3(0f,.855f,0f);
-                top.transform.localScale=new Vector3(.28f,.024f,.42f);
+                top.transform.localScale=new Vector3(.24f,.024f,.42f);
                 top.GetComponent<Renderer>().sharedMaterial=white;
             }
 
@@ -360,9 +360,12 @@ namespace ShuQi.VR
             return true;
         }
 
+        bool socketsDisabled;
         void UpdatePositioning()
         {
             bool allowSockets=CurrentStage==Stage.S10 && !HallRigUI.GameplayPaused && postureAdjusted && !postureTransitioning;
+            if(!allowSockets && socketsDisabled) return;
+            socketsDisabled=!allowSockets;
             if(headSupportSocket) headSupportSocket.enabled=allowSockets && !headSupportPlaced;
             if(limbSupportSocket) limbSupportSocket.enabled=allowSockets && !limbSupportPlaced;
             if(privacyCoverSocket) privacyCoverSocket.enabled=allowSockets && !privacyCoverPlaced;
@@ -592,10 +595,10 @@ namespace ShuQi.VR
             intake.Layout("S10  摆放体位与保护隐私",3,4,true);
             SyncBoard("S10 摆放体位与保护隐私",
                 "体位 已就位  ·  双支撑 已放好  ·  隐私盖布 已展开  ·  舒适度 已确认",
-                "下一步 S11 调整照明与工作区");
+                "下一步 S11 床高与工作区核查");
             intake.Content("体位摆放与隐私保护完成",
-                "已就位          俯卧术位、头部支撑垫与前臂支撑垫（标记贴合）\n已遮盖          下身非无菌隐私盖布（与 S21 无菌铺巾分开）\n已确认          患者呼吸顺畅无受压，上背部术区暴露清楚\n下一步          S11  调整照明与工作区",
-                "可继续调整无影灯与工作区，或返回大厅查看本轮记录（病例仍未完成）。","继续 S11 照明与工作区","返回大厅复盘");
+                "已就位          俯卧术位、头部支撑垫与前臂支撑垫（标记贴合）\n已遮盖          下身非无菌隐私盖布（与 S21 无菌铺巾分开）\n已确认          患者呼吸顺畅无受压，上背部术区暴露清楚\n下一步          S11  床高与工作区核查",
+                "下一步由护士调灯，请校准床高并核查工作区，或返回大厅查看本轮记录（病例仍未完成）。","继续 S11 工作区核查","返回大厅复盘");
         }
     }
 }

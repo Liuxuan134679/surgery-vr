@@ -69,7 +69,6 @@ namespace ShuQi.VR
             markerPen.gameObject.SetActive(false);
             markerPen.home.parent.gameObject.SetActive(false);
             fieldStand=coverHome.parent;
-            fieldStand.position=intake.bedsideStand.position+new Vector3(.27f,0,-.36f);
             ledger[2].item.gameObject.SetActive(false);
             Forceps=CreateForceps();
         }

@@ -16,7 +16,8 @@ namespace ShuQi.VR
         public bool Playing { get; private set; }
         public bool SideView { get; private set; }
         public int Count=>points?.Count??0;
-        int frame;
+        int frame,shownFrame=-1;
+        bool shownSide,shownPlaying;
         float time,scale;
         Vector2 origin;
 
@@ -28,6 +29,7 @@ namespace ShuQi.VR
         public void Seek(float selected)
         {
             frame=0;
+            shownFrame=-1;
             Playing=false;
             SideView=false;
             if(Count>0)
@@ -124,7 +126,10 @@ namespace ShuQi.VR
         }
         void LateUpdate()
         {
-            if(Count==0 || !clock) return;
+            if(Count==0 || !clock || (shownFrame==frame && shownSide==SideView && shownPlaying==Playing)) return;
+            shownFrame=frame;
+            shownSide=SideView;
+            shownPlaying=Playing;
             playCaption.text=Playing?"暂停":"播放";
             string value=(SideView?"正视":"俯视")+"   "+points[frame].time.ToString("F1")+" / "+points[Count-1].time.ToString("F1")+" 秒";
             if(clock.text!=value) clock.text=value;

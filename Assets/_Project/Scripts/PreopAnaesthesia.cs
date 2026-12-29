@@ -25,12 +25,21 @@ namespace ShuQi.VR
         bool trayWasActive;
         GameObject slotHint;
         int labelRead,shownProgress;
-        string verifiedLabel,stopReason;
+        string verifiedAgent,verifiedStrength,verifiedAmount,stopReason;
         bool teamCalled,trainingStopped,pushArmed,releasePending,slotRelease,syringeLost,askedPatient;
         Hand pushHand;
         Vector3 ReleaseHome=>FieldTray+Vector3.up*.034f;
         string LabelCode=>Scenario.agent+"  /  "+Scenario.strength+"  /  "+Scenario.amount;
-        bool LabelCurrent=>LabelVerified && !Scenario.wrongLabel && verifiedLabel==LabelCode;
+        bool LabelCurrent=>LabelVerified && !Scenario.wrongLabel && verifiedAgent==Scenario.agent &&
+            verifiedStrength==Scenario.strength && verifiedAmount==Scenario.amount;
+
+        void RememberLabel()
+        {
+            verifiedAgent=Scenario.agent;
+            verifiedStrength=Scenario.strength;
+            verifiedAmount=Scenario.amount;
+            LabelVerified=true;
+        }
         bool CanPush=>LabelCurrent && DrapePlaced && ExpandedDrape && ExpandedDrape.gameObject.activeInHierarchy
             && S19Ready && SignInCompleted && Syringe.name==ledger[8].id
             && !Scenario.pooling && !PatientPaused && !trainingStopped && !syringeLost && !SyringeDisposed;
@@ -65,8 +74,7 @@ namespace ShuQi.VR
                 return;
             }
             if(!FinishStep("标签与模拟注射器状态核对通过 "+LabelCode+"  编号 "+ledger[8].id)) return;
-            LabelVerified=true;
-            verifiedLabel=LabelCode;
+            RememberLabel();
             CurrentStage=Stage.S23;
             ledger[8].item.gameObject.SetActive(false);
             if(!Syringe)
@@ -100,7 +108,8 @@ namespace ShuQi.VR
             trayWasActive=handoffTray && handoffTray.gameObject.activeSelf;
             if(trayWasActive) handoffTray.gameObject.SetActive(false);
             var surface=handoffTableRoot.Find("SM_OPR_Table_03/HandoffTableSurface").GetComponent<BoxCollider>().bounds;
-            var nearest=new Vector3(surface.center.x,sharpsSlot.position.y,surface.max.z-.125f);
+            // 盒盖宽 25 cm，留在交接台靠术者的角上。
+            var nearest=new Vector3(surface.max.x-.135f,sharpsSlot.position.y,surface.max.z-.125f);
             MoveSharpsBox(nearest);
             slotHint=Prop(handoffTableRoot,"SharpsGate",ReturnSlot+Vector3.up*.006f,new Vector3(.15f,.005f,.084f),Gold).gameObject;
             prepBench.Label(slotHint.transform,"锐器入口",.132f,new Vector3(0,.006f,0),90);

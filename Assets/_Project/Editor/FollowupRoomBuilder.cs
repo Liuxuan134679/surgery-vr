@@ -15,8 +15,8 @@ namespace ShuQi.Editor
     [InitializeOnLoad]
     public static class FollowupRoomBuilder
     {
-        const string ScenePath="Assets/_Project/Scenes/复诊室.unity";
-        const string HallPath="Assets/_Project/Scenes/学习大厅.unity";
+        const string ScenePath=QuestEnvironmentSetup.FollowupPath;
+        const string HallPath=QuestEnvironmentSetup.ScenePath;
         const string Imported="Assets/_Project/art/VRProjects";
         const string Art="Assets/_Project/art/FollowupRoom";
         const string Request="Temp/ShuqiFollowupRoom.request";

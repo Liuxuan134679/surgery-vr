@@ -39,7 +39,15 @@ namespace ShuQi.VR
         static readonly float[] TemplateZ={-.022f,-.011f,0f,.011f,.022f};
         static readonly Color GuideAqua=new Color(.28f,.92f,.82f), MarkViolet=new Color(.42f,.24f,.88f), RingReady=new Color(.24f,.86f,.74f);
 
-        public int CoveredCount => checkpointHit.Count(x=>x);
+        public int CoveredCount
+        {
+            get
+            {
+                int hits=0;
+                foreach(bool hit in checkpointHit) if(hit) hits++;
+                return hits;
+            }
+        }
         public int InkPointCount => inkPoints.Count;
 
         // 上背部局部皮肤与浅表脂肪瘤隆起表面的精确等比例高度（单位：米，OperationSiteRoot 局部坐标）
@@ -211,13 +219,13 @@ namespace ShuQi.VR
             }
             else if(violetAsset) inkTrail.sharedMaterial=violetAsset;
 
-            // 床旁非无菌教学标记笔架与可抓取标记笔（位于术者右前方腰部高度，不遮挡面板射线）
+            // 床旁非无菌教学标记笔架与可抓取标记笔（位于术者左前方腰部高度，不遮挡面板射线）
             var stand=area.Find("BedsideMarkerStand");
             if(!stand)
             {
                 stand=new GameObject("BedsideMarkerStand").transform;
                 stand.SetParent(area,false);
-                stand.position=new Vector3(.32f,0f,-.08f);
+                stand.position=intake.bedsideStand.TransformPoint(-.35f,0,.14f);
 
                 var post=GameObject.CreatePrimitive(PrimitiveType.Cylinder);
                 RemoveCollider(post);
@@ -515,7 +523,7 @@ namespace ShuQi.VR
         {
             if(!markerPen) return "未配置";
             if(markerPen.IsHeld) return markCompleted?"持笔中（请松开握持键放回床旁笔托）":"持笔中（紧贴病灶皮肤沿点线移动笔尖）";
-            return markCompleted?"已放下（可点击确认完成）":"放置于右前方床旁笔托（近距握持拿取）";
+            return markCompleted?"已放下（可点击确认完成）":"放置于左前方床旁笔托（近距握持拿取）";
         }
 
         void RefreshDrawStatus()
@@ -573,7 +581,7 @@ namespace ShuQi.VR
                         }
                         if(HandsHoldingAnything())
                         {
-                            intake.Notice("请先松开握持键，将教学标记笔放回右前方床旁笔托后再确认完成。",true);
+                            intake.Notice("请先松开握持键，将教学标记笔放回左前方床旁笔托后再确认完成。",true);
                             return;
                         }
                         if(!intake.Record(SiteMarkStep,"已核对病灶范围并完成上背部体表部位与切口标记","完成")) return;
@@ -607,7 +615,7 @@ namespace ShuQi.VR
                             SetSiteVisuals(true,true);
                             RefreshDrawStatus();
                             intake.Nurse();
-                            intake.Notice("护士    「已将教学标记笔归位到您右前方的床旁笔托，并标出示教点线。」");
+                            intake.Notice("护士    「已将教学标记笔归位到您左前方的床旁笔托，并标出示教点线。」");
                         }
                     }
                     break;
@@ -651,7 +659,7 @@ namespace ShuQi.VR
                     SetSiteVisuals(true,Guided || guidanceShown);
                     intake.Content("持标记笔沿模板完成体表标记",
                         "",
-                        (Guided?"握持右前方笔托上的标记笔，紧贴病灶皮肤划满 5 个示教点；空挥与错区无效。":"请拿取床旁标记笔在病灶体表完成切口标记。")+Unreviewed,
+                        (Guided?"握持左前方笔托上的标记笔，紧贴病灶皮肤划满 5 个示教点；空挥与错区无效。":"请拿取床旁标记笔在病灶体表完成切口标记。")+Unreviewed,
                         "确认部位标记完成","清除重画","归位标记笔 / 提示");
                     RefreshDrawStatus();
                     break;

@@ -15,7 +15,7 @@ namespace ShuQi.Editor
     [InitializeOnLoad]
     public static class LearningHallBuilder
     {
-        const string ScenePath = "Assets/_Project/Scenes/学习大厅.unity";
+        const string ScenePath = QuestEnvironmentSetup.ScenePath;
         const string Imported = "Assets/_Project/art/VRProjects";
         const string Art = "Assets/_Project/art/LearningHall";
         const string Request = "Temp/ShuqiLearningHall.request";
@@ -285,8 +285,7 @@ namespace ShuQi.Editor
             var fill=new GameObject("HallFillLight").AddComponent<Light>();fill.transform.SetParent(root.transform,false);fill.transform.position=new Vector3(0,2.6f,-.6f);fill.type=LightType.Point;fill.range=8;fill.intensity=1.1f;fill.shadows=LightShadows.None;
             EditorSceneManager.MarkSceneDirty(scene);
             Require(EditorSceneManager.SaveScene(scene,ScenePath),"Could not save learning hall");
-            var paths=new[]{ScenePath,"Assets/_Project/Scenes/小手术操作室.unity","Assets/_Project/Scenes/复诊室.unity"};
-            EditorBuildSettings.scenes=paths.Where(File.Exists).Select(p=>new EditorBuildSettingsScene(p,true)).ToArray();
+            QuestEnvironmentSetup.IncludeTrainingScenes();
             AssetDatabase.SaveAssets();
             Canvas.ForceUpdateCanvases();
             ValidateScene(scene);

@@ -1,5 +1,6 @@
 using System;
 using System.Text;
+using System.Collections.Generic;
 using Autohand;
 using UnityEngine;
 using UnityEngine.UI;
@@ -25,9 +26,12 @@ namespace ShuQi.VR
         string statusMessage;
         Button guided, independent, startButton;
 
+        readonly Dictionary<string,Button> buttons=new Dictionary<string,Button>();
         Button Button(string name)
         {
-            foreach(var b in uiRoot.GetComponentsInChildren<Button>(true)) if(b.name==name) return b;
+            if(buttons.Count==0)
+                foreach(var item in uiRoot.GetComponentsInChildren<Button>(true)) buttons.TryAdd(item.name,item);
+            if(buttons.TryGetValue(name,out var button)) return button;
             throw new InvalidOperationException("大厅按钮缺失："+name);
         }
         void Bind(string name, UnityEngine.Events.UnityAction action) { Button(name).onClick.AddListener(action); }
@@ -55,8 +59,12 @@ namespace ShuQi.VR
             SetNotice(string.IsNullOrEmpty(HallRecords.LastError)?"自由选择入口；无需先完成练习即可开始手术。":HallRecords.LastError);
             SelectMode(Mode); ShowHome();
         }
-        void Start()
+        System.Collections.IEnumerator Start()
         {
+            // Let the tracked camera receive its first pose before returning to the lobby.
+            yield return null;
+            rig.teleporter.CancelTeleport();
+            rig.player.SetPosition(spawn.position,spawn.rotation);
             if(TrainingSession.OpenReviewOnReturn) { TrainingSession.OpenReviewOnReturn=false; ShowReview(); }
         }
         void Update()
@@ -179,7 +187,7 @@ namespace ShuQi.VR
         public void Reposition(Transform marker)
         {
             if(AnyHeld()) { SetNotice("请先放下器械，再重定位。"); return; }
-            rig.player.SetPosition(marker.position,marker.rotation); rig.teleporter.CancelTeleport(); SetNotice("已到达"+(marker==trainingStand?"训练站位":"大厅入口")+"。");
+            rig.teleporter.CancelTeleport(); rig.player.SetPosition(marker.position,marker.rotation); SetNotice("已到达"+(marker==trainingStand?"训练站位":"大厅入口")+"。");
         }
         public void ShowPractice()
         {
@@ -275,7 +283,6 @@ namespace ShuQi.VR
             SetDetail(text.ToString());
         }
         public void Save() { SetNotice(HallRecords.SaveAll()?"已保存到本机；大厅练习与正式记录分别保存。":HallRecords.LastError); }
-        void OnApplicationPause(bool pause) { if(pause) HallRecords.SaveAll(); }
-        void OnApplicationQuit() { HallRecords.SaveAll(); }
+
     }
 }

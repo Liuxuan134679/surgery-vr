@@ -41,6 +41,13 @@ namespace ShuQi.VR
         public float elapsedSeconds;
         public float[] stepSeconds;
         public List<TrainingEvent> events = new List<TrainingEvent>();
+
+        internal bool Completed(string step,string detail="")
+        {
+            foreach(var entry in events)
+                if(entry.step==step && entry.kind=="完成" && entry.message.Contains(detail)) return true;
+            return false;
+        }
     }
 
     [Serializable] sealed class TrainingArchive
@@ -138,7 +145,7 @@ namespace ShuQi.VR
             {
                 if (!valid(value)) throw new InvalidDataException("拒绝保存无效记录");
                 Directory.CreateDirectory(SaveDirectory);
-                File.WriteAllText(temp, JsonUtility.ToJson(value, true));
+                File.WriteAllText(temp, JsonUtility.ToJson(value));
                 if (!valid(JsonUtility.FromJson<T>(File.ReadAllText(temp)))) throw new IOException("保存后校验失败");
                 if (damaged && File.Exists(file)) File.Copy(file, file + ".corrupt-" + DateTime.UtcNow.Ticks, false);
                 if (File.Exists(file))

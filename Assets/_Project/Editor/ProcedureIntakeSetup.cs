@@ -11,7 +11,7 @@ namespace ShuQi.Editor
 {
     public static class ProcedureIntakeSetup
     {
-        const string ScenePath="Assets/_Project/Scenes/小手术操作室.unity";
+        const string ScenePath=QuestEnvironmentSetup.ProcedurePath;
         static readonly Color Navy=new Color32(12,32,47,255), White=new Color32(240,250,250,255),
             Aqua=new Color32(118,238,219,255), Tile=new Color32(27,58,76,255), Teal=new Color32(6,128,128,255);
         static Font font;
@@ -56,7 +56,7 @@ namespace ShuQi.Editor
                 old.gameObject.SetActive(false);
                 var target=new GameObject("BedsidePanelAnchor").transform;
                 target.SetParent(go.transform,false);
-                target.SetPositionAndRotation(intake.bedsideStand.position+new Vector3(1.18f,1.56f,-.50f),
+                target.SetPositionAndRotation(intake.bedsideStand.position+new Vector3(1.14f,1.63f,-.31f),
                     intake.bedsideStand.rotation*Quaternion.Euler(0,15,0));
                 intake.bedsidePanel=target;
                 ConfigurePanel(intake,old.position+new Vector3(0,.31f,-.07f));
@@ -170,7 +170,7 @@ namespace ShuQi.Editor
                 var amber=EnsureRoomMaterial("SharpsAmber",new Color(.94f,.65f,.18f),true);
                 bool hadSite=preop.patientReferenceRoot && preop.operationSiteRoot && preop.markerPen && preop.inkTrail;
                 bool hadPos=preop.headSupportSocket && preop.limbSupportSocket && preop.privacyCoverSocket && preop.limbSupport && preop.foldedPrivacyCover;
-                bool hadWork=preop.lightHeadPivot && preop.lightHandle && preop.surgicalSpotLight && preop.instrumentReachTarget && preop.handoffReachTarget;
+                bool hadWork=preop.lightHeadPivot && preop.surgicalSpotLight && preop.instrumentReachTarget && preop.handoffReachTarget;
                 bool hadSignIn=preop.preparationArea && preop.preparationStand && preop.preparedSupplyPack && preop.preparationReadyBeacon;
                 preop.EnsureSiteRig(violet,guide,metal,white);
                 preop.EnsurePositioningRig(pale,cloth,guide,metal,white);
@@ -185,7 +185,7 @@ namespace ShuQi.Editor
                     EditorSceneManager.MarkSceneDirty(scene);
                     if(!EditorSceneManager.SaveScene(scene)) throw new Exception("Could not save PreopCheck");
                 }
-                Debug.Log("PREOP S07-S12 READY / cards="+(preop.cards!=null?preop.cards.Length:0)+" / pen="+(preop.markerPen!=null)+" / sockets="+(preop.headSupportSocket!=null)+" / light="+(preop.lightHandle!=null)+" / prep="+(preop.preparedSupplyPack!=null));
+                Debug.Log("PREOP S07-S12 READY / cards="+(preop.cards!=null?preop.cards.Length:0)+" / pen="+(preop.markerPen!=null)+" / sockets="+(preop.headSupportSocket!=null)+" / light="+(preop.surgicalSpotLight!=null)+" / prep="+(preop.preparedSupplyPack!=null));
             }
             finally
             {

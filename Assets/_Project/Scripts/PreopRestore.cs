@@ -74,12 +74,9 @@ namespace ShuQi.VR
             foldedPrivacyCover.GetComponent<Renderer>().enabled=false;
             lowerBodyCoverExpanded.SetActive(true);
             headSupportPlaced=limbSupportPlaced=privacyCoverPlaced=comfortConfirmed=postureAdjusted=PositioningCompleted=true;
-            lightHeadPivot.rotation=p.lamp;
-            lightPowerOn=bedHeightAdjusted=leftReachConfirmed=rightReachConfirmed=zoneRuleConfirmed=WorkspaceCompleted=true;
-            lightHandle.isGrabbable=false;
-            SnapLightHandleToSocket();
+            bedHeightAdjusted=leftReachConfirmed=rightReachConfirmed=zoneRuleConfirmed=WorkspaceCompleted=true;
             Physics.SyncTransforms();
-            UpdateLightBeamVisuals();
+            AimSurgicalLight();
             for(int i=0;i<SignInItemCount;i++)
             {
                 var error=GetSignInPrereqError(i,out _);
@@ -109,14 +106,10 @@ namespace ShuQi.VR
             for(int i=0;i<ledger.Length;i++)
             {
                 var row=ledger[i];
-                if(i>0) Offer(row);
-                row.item.name=row.id=p.items[i];
+                row.id=p.items[i];
                 row.revision=p.revisions[i];
-                row.placed=true;
-                Put(row.item,row.target,Quaternion.identity,true);
-                row.item.GetComponent<BoxCollider>().enabled=false;
-                Tint(row.tile,Mint);
-                Counted++;
+                row.item=countBench.Item(row.source,row.id,row.target);
+                LockCountSlot(row);
             }
             pending=null;
             for(int i=0;i<p.retiredIds.Length;i++) retired.Add((p.retiredIds[i],p.retiredNames[i],Isolated));
@@ -134,8 +127,8 @@ namespace ShuQi.VR
             Syringe=PreparationBench.Grab(go,new Vector3(.026f,.085f,.026f));
             Syringe.name=ledger[8].id;
             handoffTray=handoffTableRoot.Find("SM_OPR_Tray_01");
-            DrapePlaced=LabelVerified=SyringeDisposed=EffectConfirmed=TouchTested=askedPatient=TimeOutConfirmed=true;
-            verifiedLabel=LabelCode;
+            DrapePlaced=SyringeDisposed=EffectConfirmed=TouchTested=askedPatient=TimeOutConfirmed=true;
+            RememberLabel();
             readMask=31;
             if(!ReadyToConfirm) throw new InvalidOperationException("术区复核失败");
             gloveBoundary=Disc(fieldStand,"OuterContact",FieldTray+new Vector3(0,.006f,-.11f),.135f,Red,"外围区");

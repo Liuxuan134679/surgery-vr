@@ -43,7 +43,7 @@ namespace ShuQi.VR
 
         bool Saved(string step,string value="")=>intake.Preview ||
             (step=="S05" || step=="S36" || step=="S47" ? intake.Session.BeforePractice : intake.Session.Record)
-                .events.Exists(e=>e.step==step && e.kind=="完成" && e.message.Contains(value));
+                .Completed(step,value);
 
         // S52 会脱套，S53 会撤支撑。只复查已经交接的实物和记录，不再套用术前姿态约束。
         string PostProblem()

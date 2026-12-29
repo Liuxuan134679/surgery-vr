@@ -54,7 +54,7 @@ namespace ShuQi.VR
                 exchangeMark.gameObject.SetActive(true);
                 exchangeMark.GetComponentInChildren<UnityEngine.UI.Text>().text="标本";
             }
-            if(next==Stage.S36) PackSpecimen();
+            if(next==Stage.S36) { PackSpecimen(); intake.Nurse(); }
             if(next==Stage.S38) guide.gameObject.SetActive(false);
             ShowExcision();
         }

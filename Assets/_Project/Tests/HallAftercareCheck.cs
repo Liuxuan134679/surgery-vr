@@ -16,6 +16,7 @@ public sealed partial class HallRuntimeCheck
 
         stage="S48 four guided gauze contacts, skin review, no credit in air";
         Check(!ui.Busy && p.CurrentStage==PreopCheck.Stage.S48 && p.ActiveTool,"S48 entry failed");
+        CheckStation(ui.bedsideStand,ui.panel.transform);
         Tap("确认皮肤");
         Check(p.CurrentStage==PreopCheck.Stage.S48,"Unclean skin accepted");
         var cloth=p.ActiveTool;
@@ -72,6 +73,7 @@ public sealed partial class HallRuntimeCheck
         void Tap(string label)=>Action(ui,label).onClick.Invoke();
         stage="S51 three closed units, wrong-slot return, sharps receipts preserved";
         Check(!ui.Busy && p.CurrentStage==PreopCheck.Stage.S51 && p.ActiveTool,"S51 entry failed");
+        CheckCart(ui);
         var prior=TrainingSession.Current.BeforePractice;
         var needles=prior.events.Where(e=>e.kind=="锐器回收").Select(e=>e.message.Split(' ').Last()).ToArray();
         Capture("op-s51",true,lookAt:p.ActiveTool.transform);
@@ -93,6 +95,7 @@ public sealed partial class HallRuntimeCheck
         Tap("前往手卫生");
         yield return new WaitForSeconds(1.35f);
         Check(!ui.Busy && p.CurrentStage==PreopCheck.Stage.S52 && p.SortedTools && p.BothGloved,"Missing transition to hygiene");
+        CheckStation(ui.hygieneStand,ui.panel.transform);
         Pass(stage);
 
         stage="S52 side-specific glove removal, leave and re-enter both hygiene targets";
@@ -117,6 +120,7 @@ public sealed partial class HallRuntimeCheck
         yield return PressButton(Action(ui,"返回床旁观察"));
         yield return new WaitForSeconds(1.35f);
         Check(!ui.Busy && p.CurrentStage==PreopCheck.Stage.S53 && p.HandsClean,"Hygiene transition failed "+ui.note.text);
+        CheckStation(ui.bedsideStand,ui.panel.transform);
         Pass(stage);
     }
 }

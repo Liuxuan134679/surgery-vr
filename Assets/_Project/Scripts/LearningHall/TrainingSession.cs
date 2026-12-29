@@ -23,13 +23,15 @@ namespace ShuQi.VR
         internal ProcedureCheckpoint StartPoint { get; private set; }
         internal TrainingRecord BeforePractice => Source ?? Record;
         readonly ReviewCapture media=new ReviewCapture();
+        Scene activeScene;
+        bool inHall;
         internal bool VisitMatches => Record!=null && Record.status=="进行中" && Visit!=null &&
             Visit.specimenId=="SP-"+Record.SpecimenOwner && Visit.site=="上背部" && !string.IsNullOrWhiteSpace(Visit.patient) &&
             Visit.skinCount==3 && !string.IsNullOrWhiteSpace(Visit.thread) && !string.IsNullOrWhiteSpace(Visit.dressing) &&
-            BeforePractice.events.Exists(e=>e.step=="S36" && e.kind=="完成" && e.message.Contains(Visit.specimenId)) &&
+            BeforePractice.Completed("S36",Visit.specimenId) &&
             Record.events.Exists(e=>e.step=="S57" && e.kind=="完成" && e.message.Contains(Visit.specimenId) &&
                 e.message.Contains(Visit.dressing) && e.message.Contains(Visit.thread) && e.message.Contains(Visit.patient)) &&
-            Record.events.Exists(e=>e.step=="S58" && e.kind=="完成" && e.message.Contains(Visit.specimenId));
+            Record.Completed("S58",Visit.specimenId);
         public string LoadingError { get; private set; }
         public static bool OpenReviewOnReturn;
 
@@ -62,14 +64,19 @@ namespace ShuQi.VR
             if (Current && Current != this) { Destroy(gameObject); return; }
             Current = this; DontDestroyOnLoad(gameObject);
         }
-        void OnDestroy() { media.Flush(); if (Current == this) Current = null; }
+        void OnDestroy() { media.Close(); if (Current == this) Current = null; }
         void Update()
         {
-            if (Record != null && Record.status == "进行中" && !IsLoading && !HallRigUI.GameplayPaused && SceneManager.GetActiveScene().name != "学习大厅")
+            if(Record==null || Record.status!="进行中" || IsLoading || HallRigUI.GameplayPaused) return;
+            var scene=SceneManager.GetActiveScene();
+            if(activeScene!=scene)
             {
-                Record.elapsedSeconds += Time.unscaledDeltaTime;
-                media.Sample(Record,AtFollowup);
+                activeScene=scene;
+                inHall=scene.name=="学习大厅";
             }
+            if(inHall) return;
+            Record.elapsedSeconds+=Time.unscaledDeltaTime;
+            media.Sample(Record,AtFollowup);
         }
         void OnApplicationPause(bool pause) { if (pause) { media.Flush(); HallRecords.SaveAll(); } }
         void OnApplicationQuit() { media.Flush(); HallRecords.SaveAll(); }

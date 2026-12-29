@@ -91,7 +91,7 @@ namespace ShuQi.VR
             nextStep.interactable=stepIndex<steps.Length-1;
             prevEvent.interactable=index>0 && Number(events[index-1].step)>0;
             nextEvent.interactable=index+1<events.Count && Number(events[index+1].step)>0;
-            stepHeader.text=e.step+"    "+Categories[Category(n)]+"     ·     "+(stepIndex+1)+" / "+steps.Length+" 步";
+            stepHeader.text=e.step+"    "+TrainingSummary.Categories[TrainingSummary.Category(n)]+"     ·     "+(stepIndex+1)+" / "+steps.Length+" 步";
             eventHeader.text=e.seconds.ToString("F1")+" 秒     [ "+e.kind+" ]     事件 "+(index+1)+" / "+events.Count;
             eventHeader.color=Problem(e)?GoldText:Color.white;
             eventBody.text=Short(e.message,128);

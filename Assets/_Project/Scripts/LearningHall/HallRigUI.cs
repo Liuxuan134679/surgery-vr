@@ -30,6 +30,7 @@ namespace ShuQi.VR
         bool appPaused, focusLost, unsafeTracking, wasBlocked, wasTrigger, pressed, menuDown, waitingForRelease, seenTracking, movingEnabled;
         bool lastLeft;
         string saveMessage;
+        (bool manual,bool unsafeTracking,bool waiting,string save,string error,TrainingRecord record) lastPause;
         Finger leftIndex, rightIndex;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
@@ -80,13 +81,34 @@ namespace ShuQi.VR
             if(blocked && !wasBlocked) SetGameplayInput(false);
             if(!blocked && wasBlocked) SetGameplayInput(true);
             wasBlocked=blocked; GameplayPaused=blocked;
-            bool showPause=unsafeTracking || waitingForRelease || ManualPause;
-            if(showPause && !pauseCanvas.gameObject.activeSelf) PositionPauseCanvas();
-            pauseCanvas.gameObject.SetActive(showPause);
+            UpdatePausePanel();
+            UpdatePointer();
+            fade.alpha=Mathf.MoveTowards(fade.alpha,Transitioning?1:0,Time.unscaledDeltaTime*5);
+        }
+
+        void UpdatePausePanel()
+        {
+            bool show=unsafeTracking || waitingForRelease || ManualPause;
+            bool visible=pauseCanvas.gameObject.activeSelf;
+            if(show!=visible)
+            {
+                if(show) PositionPauseCanvas();
+                pauseCanvas.gameObject.SetActive(show);
+            }
+            if(!show) return;
+            var session=TrainingSession.Current;
+            var state=(ManualPause,unsafeTracking,waitingForRelease,saveMessage,session?.LoadingError,session?.Record);
+            if(visible && state==lastPause) return;
+            lastPause=state;
             resumeButton.interactable=!unsafeTracking;
-            pauseStatus.text=unsafeTracking ? "追踪或应用焦点已中断\n恢复佩戴后，松开握持键、扳机和摇杆继续。" : waitingForRelease ? "请松开握持键、扳机与摇杆，再继续操作。" : "操作已暂停\n右手 B 键或点击继续。\n" + saveMessage;
-            if(ManualPause && !unsafeTracking && TrainingSession.Current) pauseStatus.text=TrainingSession.Current.Record.DisplayCase+" · "+TrainingSession.Current.Record.mode+"\n"+pauseStatus.text;
-            if(TrainingSession.Current && !string.IsNullOrEmpty(TrainingSession.Current.LoadingError)) pauseStatus.text+="\n"+TrainingSession.Current.LoadingError;
+            string text=unsafeTracking ? "追踪或应用焦点已中断\n恢复佩戴后，松开握持键、扳机和摇杆继续。" : waitingForRelease ? "请松开握持键、扳机与摇杆，再继续操作。" : "操作已暂停\n右手 B 键或点击继续。\n" + saveMessage;
+            if(ManualPause && !unsafeTracking && lastPause.record!=null) text=lastPause.record.DisplayCase+" · "+lastPause.record.mode+"\n"+text;
+            if(!string.IsNullOrEmpty(lastPause.error)) text+="\n"+lastPause.error;
+            pauseStatus.text=text;
+        }
+
+        void UpdatePointer()
+        {
 
             bool left=HallRecords.Progress.leftHanded;
             pointer.finger=left?leftIndex:rightIndex;
@@ -107,7 +129,6 @@ namespace ShuQi.VR
                 wasTrigger=trigger;
             }
             lastLeft=left;
-            fade.alpha=Mathf.MoveTowards(fade.alpha,Transitioning?1:0,Time.unscaledDeltaTime*5);
         }
 
         void SetGameplayInput(bool enabled)
@@ -159,7 +180,16 @@ namespace ShuQi.VR
 #endif
         }
         void OnApplicationFocus(bool focus) { if(!Application.isEditor) { focusLost=!focus; if(!focus) { CancelPointer(); waitingForRelease=true; } } }
-        void OnApplicationPause(bool pause) { appPaused=pause; if(pause) { CancelPointer(); waitingForRelease=true; HallRecords.SaveAll(); } }
+        void OnApplicationPause(bool pause)
+        {
+            appPaused=pause;
+            if(!pause) return;
+            CancelPointer();
+            waitingForRelease=true;
+            // 训练中由跨场景的 TrainingSession 一并刷新轨迹和记录。
+            if(!TrainingSession.Current) HallRecords.SaveAll();
+        }
+        void OnApplicationQuit() { if(!TrainingSession.Current) HallRecords.SaveAll(); }
         void OnDisable() { CancelPointer(); GameplayPaused=false; }
         void OnDestroy()
         {

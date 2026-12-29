@@ -1166,7 +1166,6 @@ namespace Autohand {
             var targetPos = transform.position - headCamera.transform.position; targetPos.y = deltaPos.y;
             trackingContainer.position += targetPos;
             lastUpdatePosition = transform.position;
-            targetTrackedPos = new Vector3(trackingContainer.position.x, targetTrackedPos.y + deltaPos.y, trackingContainer.position.z);
             targetPosOffset = Vector3.zero;
             body.position = transform.position;
             if(headPhysicsFollower != null) {
@@ -1179,10 +1178,17 @@ namespace Autohand {
             handRight.handFollow.SetHandLocation(handRight.transform.position);
             handLeft.handFollow.SetHandLocation(handLeft.transform.position);
 
-            var deltaRot = rotation * Quaternion.Inverse(headCamera.transform.rotation);
-            trackingContainer.RotateAround(headCamera.transform.position, Vector3.up, deltaRot.eulerAngles.y);
+            // A pitched or rolled headset must not bias the destination heading.
+            var forward = Vector3.ProjectOnPlane(headCamera.transform.forward, Vector3.up);
+            var targetForward = Vector3.ProjectOnPlane(rotation * Vector3.forward, Vector3.up);
+            float yaw = forward.sqrMagnitude < .0001f || targetForward.sqrMagnitude < .0001f
+                ? Vector3.SignedAngle(Vector3.ProjectOnPlane(headCamera.transform.right, Vector3.up), Vector3.ProjectOnPlane(rotation * Vector3.right, Vector3.up), Vector3.up)
+                : Vector3.SignedAngle(forward, targetForward, Vector3.up);
+            trackingContainer.RotateAround(headCamera.transform.position, Vector3.up, yaw);
+            // Rotating around an off-center headset also moves the tracking origin.
+            targetTrackedPos = new Vector3(trackingContainer.position.x, targetTrackedPos.y + deltaPos.y, trackingContainer.position.z);
 
-            if(deltaRot.eulerAngles.magnitude > 10f || deltaPos.magnitude > 0.5f)
+            if(Mathf.Abs(yaw) > 10f || deltaPos.magnitude > 0.5f)
                 OnTeleported?.Invoke(this);
 
             lastHeadPos = headCamera.transform.position;

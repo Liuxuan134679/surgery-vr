@@ -48,6 +48,7 @@ namespace ShuQi.VR
         {
             var button=Instantiate(up,parent,false);
             button.name=key;
+            buttons[key]=button;
             var rect=(RectTransform)button.transform;
             rect.anchoredPosition=new Vector2(x,y);
             rect.sizeDelta=new Vector2(width,height);

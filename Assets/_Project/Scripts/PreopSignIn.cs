@@ -195,8 +195,9 @@ namespace ShuQi.VR
                 case 3:
                 {
                     SyncAll();
-                    var pending=cards.Where(c=>!c.Resolved).Select(c=>c.label).ToArray();
-                    if(pending.Length>0) return "存在未核实或待指导复核的问询项："+string.Join("、",pending);
+                    foreach(var card in cards)
+                        if(!card.Resolved)
+                            return "存在未核实或待指导复核的问询项："+string.Join("、",cards.Where(c=>!c.Resolved).Select(c=>c.label));
                     return null;
                 }
 
@@ -305,7 +306,8 @@ namespace ShuQi.VR
                 return;
             }
 
-            bool missingAny=ConfirmedValidCount<SignInItemCount;
+            // 上面的遍历已撤销所有失效项目，避免再次做整套光路和问询检查。
+            bool missingAny=Array.IndexOf(signInConfirmed,false)>=0;
             if((SignInCompleted || PreparationAreaUnlocked || signInDelivering) && missingAny)
             {
                 CancelPendingSignInDelivery();
@@ -597,14 +599,7 @@ namespace ShuQi.VR
                 if(!intake.Record(SignInStep,"配合护士恢复体位舒适度、无影灯照明与清醒局麻应急准备","纠正")) return false;
                 patientDiscomfort=false;
                 comfortConfirmed=true;
-                lightPowerOn=true;
                 simulateLightBlocked=false;
-                if(!LightAimedAtLesion && lightHeadPivot && lipomaAnchor)
-                {
-                    Vector3 dir=(lipomaAnchor.position-lightHeadPivot.position).normalized;
-                    lightHeadPivot.rotation=Quaternion.FromToRotation(Vector3.down,dir);
-                    SnapLightHandleToSocket();
-                }
                 if(!BedHeightErgonomic)
                 {
                     float fix=-bedHeightOffset;
@@ -617,7 +612,7 @@ namespace ShuQi.VR
                 bedHeightAdjusted=true;
                 leftReachConfirmed=rightReachConfirmed=zoneRuleConfirmed=true;
                 baselineEmergencyReady=true;
-                UpdateLightBeamVisuals();
+                AimSurgicalLight();
                 intake.Nurse();
                 return true;
             }

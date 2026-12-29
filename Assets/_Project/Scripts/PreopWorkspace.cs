@@ -6,8 +6,8 @@ using UnityEngine;
 
 namespace ShuQi.VR
 {
-    // S11 调整照明与工作区（作为 PreopCheck 的分部实现）。
-    // 1. SM_OPR_Surgical_Light_01 增加可抓灯柄与实时聚光灯/光斑反馈，拦截关灯与光路遮挡；
+    // S11 床高与工作区核查（作为 PreopCheck 的分部实现）。
+    // 1. 护士自动对光，升降床后重新对准，保留光路遮挡检查；
     // 2. SM_OPR_Bed_02 升降联动 PatientReferenceRoot（患者、腕带、标记、双支撑与下身盖布同步零漂移），持物时锁定；
     // 3. 校准并检查左侧器械台与右侧交接盘双手可达性，明确无菌操作区与外围物品接触边界。
     public sealed partial class PreopCheck
@@ -20,8 +20,6 @@ namespace ShuQi.VR
         public Transform surgicalBed;
         public Transform bedFootprint;
         public Transform lightHeadPivot;
-        public Transform lightHandleSocket;
-        public Grabbable lightHandle;
         public Light surgicalSpotLight;
         public Transform lightSpotDisc;
         public Transform instrumentCartRoot, handoffTableRoot;
@@ -36,10 +34,12 @@ namespace ShuQi.VR
         [NonSerialized] public bool bedHeightAdjusted, leftReachConfirmed, rightReachConfirmed, zoneRuleConfirmed;
         string lastLightSummary;
         bool lastAllReady;
+        RaycastHit[] beamHits=new RaycastHit[16];
+        int? beamMask;
+        Renderer spotRenderer;
 
         const string WorkspaceStep="S11";
         const float BedStepMeters=.025f, BedMinOffset=-.10f, BedMaxOffset=.10f;
-        static readonly Quaternion InitialOffAxisLampRot=Quaternion.Euler(26f,-18f,-14f);
         static readonly Color SpotValidColor=new Color(1f,.98f,.84f), SpotWarnColor=new Color(.95f,.58f,.22f);
 
         public float LightSpotError
@@ -67,21 +67,23 @@ namespace ShuQi.VR
                 Vector3 toTarget=lipomaAnchor.position-start;
                 float dist=toTarget.magnitude;
                 if(dist<=.12f) return false;
-                int mask=~LayerMask.GetMask("Ignore Raycast","UI");
-                var hits=Physics.SphereCastAll(start,.028f,toTarget.normalized,dist-.08f,mask,QueryTriggerInteraction.Ignore);
-                bool holdingHandle=lightHandle && (lightHandle.IsHeld() || lightHandle.beingGrabbed);
+                int mask=beamMask??=~LayerMask.GetMask("Ignore Raycast","UI");
+                int count;
+                // 返回值等于容量时可能仍有未返回的遮挡物。扩容后重新检测，保留同帧复核。
+                while((count=Physics.SphereCastNonAlloc(start,.028f,toTarget.normalized,beamHits,dist-.08f,mask,QueryTriggerInteraction.Ignore))==beamHits.Length)
+                    beamHits=new RaycastHit[beamHits.Length*2];
                 // 床旁示教时，手和正在操作的注射器会短暂经过光路。
                 bool operating=InField || InExcision || InClosure;
-                var playerRoot=((holdingHandle || operating) && intake && intake.rig && intake.rig.player)?intake.rig.player.transform:null;
-                foreach(var h in hits)
+                var playerRoot=(operating && intake && intake.rig && intake.rig.player)?intake.rig.player.transform:null;
+                for(int i=0;i<count;i++)
                 {
-                    if(!h.collider) continue;
-                    var tr=h.collider.transform;
+                    var collider=beamHits[i].collider;
+                    if(!collider) continue;
+                    var tr=collider.transform;
                     if(lightHeadPivot && tr.IsChildOf(lightHeadPivot)) continue;
-                    if(lightHandle && tr.IsChildOf(lightHandle.transform)) continue;
                     if(patientReferenceRoot && tr.IsChildOf(patientReferenceRoot)) continue;
                     if(playerRoot && tr.IsChildOf(playerRoot)) continue;
-                    if(operating && h.collider.GetComponentInParent<Autohand.Hand>()) continue;
+                    if(operating && collider.GetComponentInParent<Autohand.Hand>()) continue;
                     if((InExcision || InClosure) && HeldOperativeTool(tr)) continue;
                     if(CurrentStage==Stage.S23 && Syringe && tr.IsChildOf(Syringe.transform) && Syringe.IsHeld()) continue;
                     return true;
@@ -96,11 +98,8 @@ namespace ShuQi.VR
 
         public void EnsureWorkspaceRig(Material guideAsset=null,Material spotAsset=null,Material metalAsset=null,Material amberAsset=null)
         {
-            if(Application.isPlaying && lightHeadPivot && lightHandle && surgicalSpotLight && instrumentReachTarget && handoffReachTarget)
-            {
-                BindLightHandleEvents();
-                return;
-            }
+            if(lightHeadPivot) DisableLegacyHandle(lightHeadPivot.parent);
+            if(Application.isPlaying && lightHeadPivot && surgicalSpotLight && instrumentReachTarget && handoffReachTarget) return;
             if(!headSupportSocket) EnsurePositioningRig(null,null,guideAsset,metalAsset,null);
             var room=transform.parent;
             if(!room) return;
@@ -109,10 +108,8 @@ namespace ShuQi.VR
 
             var guide=guideAsset?guideAsset:RuntimeOrSharedMat("MarkerGuide",GuideAqua,true);
             var spotMat=spotAsset?spotAsset:RuntimeOrSharedMat("LightSpot",SpotValidColor,true);
-            var metal=metalAsset?metalAsset:RuntimeOrSharedMat("Metal",new Color(.48f,.56f,.58f));
             var amber=amberAsset?amberAsset:RuntimeOrSharedMat("SharpsAmber",SpotWarnColor,true);
             int ignoreRay=LayerMask.NameToLayer("Ignore Raycast");
-            int grabLayer=LayerMask.NameToLayer("Grabbable");
 
             if(!surgicalBed) surgicalBed=area.Find("SM_OPR_Bed_02");
             if(surgicalBed && !bedFootprint) bedFootprint=surgicalBed.Find("IntakeFootprint");
@@ -143,7 +140,7 @@ namespace ShuQi.VR
                 }
             }
 
-            // 搭建无影灯旋转关节、实时聚光灯与可抓灯柄
+            // 无影灯由护士控制，旧预装场景中的可抓灯柄停用。
             var lightGroup=area.Find("SurgicalLight_SourceAndPrimitiveSupport");
             if(lightGroup)
             {
@@ -165,15 +162,6 @@ namespace ShuQi.VR
                     foreach(var col in lampMesh.GetComponentsInChildren<Collider>(true)) col.enabled=false;
                 }
 
-                if(!lightHandleSocket) lightHandleSocket=lightHeadPivot.Find("LightHandleSocket");
-                if(!lightHandleSocket)
-                {
-                    lightHandleSocket=new GameObject("LightHandleSocket").transform;
-                    lightHandleSocket.SetParent(lightHeadPivot,false);
-                }
-                lightHandleSocket.localPosition=new Vector3(0f,-.27f,0f);
-                lightHandleSocket.localRotation=Quaternion.identity;
-
                 if(!surgicalSpotLight)
                 {
                     var spTr=lightHeadPivot.Find("SurgicalSpotLight");
@@ -194,84 +182,6 @@ namespace ShuQi.VR
                     surgicalSpotLight.color=new Color(1f,.98f,.93f);
                     surgicalSpotLight.shadows=LightShadows.None;
                 }
-
-                if(!lightHandle)
-                {
-                    var existingHandle=lightGroup.GetComponentsInChildren<Transform>(true).FirstOrDefault(t=>t.name=="SurgicalLightHandle");
-                    if(existingHandle) lightHandle=existingHandle.GetComponent<Grabbable>();
-                }
-                if(!lightHandle)
-                {
-                    var hGo=new GameObject("SurgicalLightHandle");
-                    hGo.transform.SetParent(lightGroup,false);
-                    hGo.transform.SetPositionAndRotation(lightHandleSocket.position,lightHandleSocket.rotation);
-
-                    var box=hGo.AddComponent<BoxCollider>();
-                    box.size=new Vector3(.052f,.15f,.052f);
-
-                    var rb=hGo.AddComponent<Rigidbody>();
-                    rb.mass=.05f; rb.drag=4f; rb.angularDrag=4f;
-                    rb.useGravity=false;
-                    rb.isKinematic=false;
-                    rb.collisionDetectionMode=CollisionDetectionMode.ContinuousDynamic;
-                    rb.interpolation=RigidbodyInterpolation.Interpolate;
-
-                    lightHandle=hGo.AddComponent<Grabbable>();
-                    lightHandle.singleHandOnly=true;
-                    lightHandle.allowHeldSwapping=true;
-                    lightHandle.parentOnGrab=true;
-                    lightHandle.throwPower=0f;
-                    lightHandle.makeChildrenGrabbable=true;
-                    lightHandle.isGrabbable=false;
-
-                    var gripVis=GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-                    RemoveCollider(gripVis);
-                    gripVis.name="HandleGrip";
-                    gripVis.transform.SetParent(hGo.transform,false);
-                    gripVis.transform.localPosition=Vector3.zero;
-                    gripVis.transform.localScale=new Vector3(.044f,.076f,.044f);
-                    gripVis.GetComponent<Renderer>().sharedMaterial=guide;
-
-                    var collar=GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-                    RemoveCollider(collar);
-                    collar.name="HandleCollar";
-                    collar.transform.SetParent(hGo.transform,false);
-                    collar.transform.localPosition=new Vector3(0f,.070f,0f);
-                    collar.transform.localScale=new Vector3(.062f,.010f,.062f);
-                    collar.GetComponent<Renderer>().sharedMaterial=metal;
-
-                    if(grabLayer>=0) foreach(var t in hGo.GetComponentsInChildren<Transform>(true)) t.gameObject.layer=grabLayer;
-                }
-
-                if(lightHandle)
-                {
-                    lightHandle.transform.SetPositionAndRotation(lightHandleSocket.position,lightHandleSocket.rotation);
-                    var gripTr=lightHandle.transform.Find("HandleGrip");
-                    if(gripTr) gripTr.localScale=new Vector3(.044f,.076f,.044f);
-                    var collarTr=lightHandle.transform.Find("HandleCollar");
-                    if(collarTr) { collarTr.localPosition=new Vector3(0f,.070f,0f); collarTr.localScale=new Vector3(.062f,.010f,.062f); }
-                    var hBox=lightHandle.GetComponent<BoxCollider>();
-                    if(hBox) hBox.size=new Vector3(.052f,.15f,.052f);
-                    var hRb=lightHandle.GetComponent<Rigidbody>();
-                    if(hRb)
-                    {
-                        hRb.useGravity=false;
-                        hRb.isKinematic=false;
-                        hRb.drag=4f; hRb.angularDrag=4f;
-                        hRb.collisionDetectionMode=CollisionDetectionMode.ContinuousDynamic;
-                    }
-                    lightHandle.parentOnGrab=true;
-                    if(lightHandle.heldIgnoreColliders==null) lightHandle.heldIgnoreColliders=new List<Collider>();
-                    var handleCol=lightHandle.GetComponent<Collider>();
-                    foreach(var col in lightGroup.GetComponentsInChildren<Collider>(true))
-                    {
-                        // The visual cylinders lose their temporary CapsuleColliders at frame end.
-                        if(!col || col.transform.IsChildOf(lightHandle.transform)) continue;
-                        if(!lightHandle.heldIgnoreColliders.Contains(col)) lightHandle.heldIgnoreColliders.Add(col);
-                        if(Application.isPlaying && handleCol) Physics.IgnoreCollision(handleCol,col,true);
-                    }
-                }
-                BindLightHandleEvents();
             }
 
             if(!lightSpotDisc)
@@ -311,12 +221,12 @@ namespace ShuQi.VR
                 m.gameObject.SetActive(false);
                 return m;
             }
-            instrumentReachTarget=EnsureReachMarker("InstrumentReachTarget",new Vector3(.10f,.96f,.86f));
-            handoffReachTarget=EnsureReachMarker("HandoffReachTarget",new Vector3(.02f,.93f,.08f));
+            instrumentReachTarget=EnsureReachMarker("InstrumentReachTarget",intake.bedsideStand.TransformPoint(-.41f,1.06f,.14f));
+            handoffReachTarget=EnsureReachMarker("HandoffReachTarget",intake.bedsideStand.TransformPoint(.42f,1.04f,.14f));
 
             // 教学工作区分区边界环（器械台、交接盘、锐器盒、废物区）
             var markers=new List<GameObject>();
-            GameObject EnsureZoneRing(string ringName,Vector3 worldPos,Vector3 scale,Material mat)
+            GameObject EnsureZoneRing(string ringName,Vector3 roomPos,Vector3 scale,Material mat)
             {
                 var r=area.Find(ringName);
                 if(!r)
@@ -327,85 +237,49 @@ namespace ShuQi.VR
                     r=cube.transform;
                     r.SetParent(area,false);
                 }
-                r.position=worldPos;
+                r.position=room.TransformPoint(roomPos);
                 r.localScale=scale;
                 if(ignoreRay>=0) r.gameObject.layer=ignoreRay;
                 r.GetComponent<Renderer>().sharedMaterial=mat;
                 r.gameObject.SetActive(false);
                 return r.gameObject;
             }
-            markers.Add(EnsureZoneRing("ZoneBoundary_InstrumentCart",new Vector3(-.15f,.885f,1.17f),new Vector3(.54f,.005f,.84f),guide));
+            markers.Add(EnsureZoneRing("ZoneBoundary_InstrumentCart",new Vector3(-.15f,.885f,1.17f),new Vector3(.84f,.005f,.54f),guide));
             markers.Add(EnsureZoneRing("ZoneBoundary_HandoffTray",new Vector3(-.02f,.855f,.07f),new Vector3(.34f,.005f,.26f),guide));
             markers.Add(EnsureZoneRing("ZoneBoundary_SharpsBox",new Vector3(-.33f,1.06f,-.28f),new Vector3(.26f,.008f,.22f),amber));
-            markers.Add(EnsureZoneRing("ZoneBoundary_PeripheralPrep",new Vector3(-2.45f,.90f,.70f),new Vector3(.58f,.008f,.88f),amber));
+            markers.Add(EnsureZoneRing("ZoneBoundary_PeripheralPrep",new Vector3(-2.73f,.90f,.70f),new Vector3(.88f,.008f,.56f),amber));
             zoneBoundaryMarkers=markers.ToArray();
         }
 
-        void BindLightHandleEvents()
+        static void DisableLegacyHandle(Transform group)
         {
-            if(!lightHandle) return;
-            lightHandle.OnBeforeGrabEvent-=OnLightHandleBeforeGrab;
-            lightHandle.OnBeforeGrabEvent+=OnLightHandleBeforeGrab;
-            lightHandle.OnReleaseEvent-=OnLightHandleReleased;
-            lightHandle.OnReleaseEvent+=OnLightHandleReleased;
+            var handle=group?group.Find("SurgicalLightHandle"):null;
+            if(handle) handle.gameObject.SetActive(false);
         }
 
-        void OnLightHandleBeforeGrab(Hand hand,Grabbable grab)
+        void AimSurgicalLight()
         {
-            if(!grab.body) grab.body=grab.GetComponent<Rigidbody>();
-            var handleCol=grab.GetComponent<Collider>();
-            if(handleCol && lightHeadPivot)
-                foreach(var col in lightHeadPivot.parent.GetComponentsInChildren<Collider>(true))
-                    if(col && col!=handleCol) Physics.IgnoreCollision(handleCol,col,true);
-            grab.body.useGravity=false;
-            grab.body.isKinematic=false;
-            grab.body.collisionDetectionMode=CollisionDetectionMode.ContinuousDynamic;
-        }
-
-        void OnLightHandleReleased(Hand hand,Grabbable grab)
-        {
-            SnapLightHandleToSocket();
-            if(CurrentStage==Stage.S11 && CurrentWorkspace==WorkspacePage.Adjust)
-                RefreshWorkspaceAdjust();
-        }
-
-        void SnapLightHandleToSocket()
-        {
-            if(!lightHandle || !lightHandleSocket || lightHandle.IsHeld() || lightHandle.beingGrabbed) return;
-            if(!lightHandle.body) lightHandle.body=lightHandle.GetComponent<Rigidbody>();
-            var room=transform.parent;
-            var lightGroup=room?room.Find("B_ProcedureArea/SurgicalLight_SourceAndPrimitiveSupport"):null;
-            if(lightGroup && lightHandle.transform.parent!=lightGroup) lightHandle.transform.SetParent(lightGroup,true);
-            lightHandle.body.useGravity=false;
-            lightHandle.body.isKinematic=false;
-            lightHandle.body.velocity=lightHandle.body.angularVelocity=Vector3.zero;
-            lightHandle.transform.SetPositionAndRotation(lightHandleSocket.position,lightHandleSocket.rotation);
-            lightHandle.body.position=lightHandleSocket.position;
-            lightHandle.body.rotation=lightHandleSocket.rotation;
-            Physics.SyncTransforms();
+            lightPowerOn=true;
+            lightHeadPivot.rotation=Quaternion.FromToRotation(Vector3.down,lipomaAnchor.position-lightHeadPivot.position);
+            UpdateLightBeamVisuals();
         }
 
         public bool BeginWorkspace()
         {
             if(!PositioningCompleted || CurrentStage==Stage.S11) return false;
             EnsureWorkspaceRig();
-            lightPowerOn=true;
-            simulateLightBlocked=false;
+            if(!lightHeadPivot || !surgicalSpotLight || !lipomaAnchor)
+            {
+                intake.Notice("缺少无影灯或术区定位点，请检查场景配置。",true);
+                return false;
+            }
+            if(!intake.Record(WorkspaceStep,"护士自动调整无影灯，开始校准床高和核查工作区","流程")) return false;
             bedHeightAdjusted=false;
             leftReachConfirmed=rightReachConfirmed=zoneRuleConfirmed=false;
             WorkspaceCompleted=false;
-
-            if(lightHeadPivot) lightHeadPivot.rotation=InitialOffAxisLampRot;
-            if(lightHandle)
-            {
-                lightHandle.isGrabbable=true;
-                SnapLightHandleToSocket();
-            }
-            UpdateLightBeamVisuals();
-
-            intake.EnsureActions(4);
-            if(!intake.Record(WorkspaceStep,"开始调整手术无影灯照明、台面高度并核查工作区","流程")) return false;
             CurrentStage=Stage.S11;
+            AimSurgicalLight();
+            intake.Nurse();
             ShowWorkspace(WorkspacePage.Adjust);
             return true;
         }
@@ -414,7 +288,7 @@ namespace ShuQi.VR
         {
             if(HandsHoldingAnything())
             {
-                intake.Notice("请先松开灯柄或手中物品，持物时禁止升降手术床。",true);
+                intake.Notice("请先放下手中物品，持物时禁止升降手术床。",true);
                 return false;
             }
             float target=Mathf.Clamp(bedHeightOffset+deltaMeters,BedMinOffset,BedMaxOffset);
@@ -433,7 +307,7 @@ namespace ShuQi.VR
             bedHeightOffset=target;
             bedHeightAdjusted=true;
             intake.Record(WorkspaceStep,"已调整手术床高度至 "+FormatCm(bedHeightOffset)+"（患者、支撑、遮盖与标记同步升降）");
-            UpdateLightBeamVisuals();
+            AimSurgicalLight();
             RefreshWorkspaceAdjust();
             intake.Notice(BedHeightErgonomic
                 ?"手术床已调至 "+FormatCm(bedHeightOffset)+"，床、支撑、患者、术区标记与腕带已同步升降。"
@@ -451,21 +325,14 @@ namespace ShuQi.VR
         {
             if(CurrentStage!=Stage.S11 || intake.Busy) return;
 
-            if(lightHandle && lightHeadPivot)
-            {
-                bool held=lightHandle.IsHeld() || lightHandle.beingGrabbed;
-                if(held)
-                {
-                    Vector3 dir=(lightHandle.transform.position-lightHeadPivot.position).normalized;
-                    if(dir.y>-.38f) { dir.y=-.38f; dir.Normalize(); }
-                    lightHeadPivot.rotation=Quaternion.FromToRotation(Vector3.down,dir);
-                }
-            }
+            if(!lightPowerOn || !LightAimedAtLesion) AimSurgicalLight();
 
-            UpdateLightBeamVisuals();
+            bool occluded=lightPowerOn && LightBeamOccluded;
+            UpdateLightBeamVisuals(occluded);
 
             if(CurrentWorkspace==WorkspacePage.Adjust)
             {
+                bool changed=false;
                 var p=intake.rig.player;
                 if(!leftReachConfirmed && instrumentReachTarget && p.handLeft && !p.handLeft.holdingObj)
                 {
@@ -476,7 +343,7 @@ namespace ShuQi.VR
                         PulseHaptic(true,.25f,.07f);
                         instrumentReachTarget.gameObject.SetActive(false);
                         intake.Record(WorkspaceStep,"左手已自然触达左侧器械台近端关键区");
-                        RefreshWorkspaceAdjust();
+                        changed=true;
                         intake.Notice("左手器械台可达性已确认！请继续核对右手交接盘可达性、照明与台高。");
                     }
                 }
@@ -489,24 +356,23 @@ namespace ShuQi.VR
                         PulseHaptic(false,.25f,.07f);
                         handoffReachTarget.gameObject.SetActive(false);
                         intake.Record(WorkspaceStep,"右手已自然触达右侧交接盘近端关键区");
-                        RefreshWorkspaceAdjust();
-                        intake.Notice("右手交接盘可达性已确认！全部四项达标并松手后可进入分区边界核对。");
+                        changed=true;
+                        intake.Notice("右手交接盘可达性已确认！请完成床高和双手核查后进入分区。");
                     }
                 }
 
-                string curSummary=LightStatusSummary();
-                bool curReady=LightingValid && bedHeightAdjusted && BedHeightErgonomic && leftReachConfirmed && rightReachConfirmed;
-                if(curSummary!=lastLightSummary || curReady!=lastAllReady)
-                    RefreshWorkspaceAdjust();
+                RefreshWorkspaceAdjust(occluded,changed);
             }
         }
 
-        void UpdateLightBeamVisuals()
+        void UpdateLightBeamVisuals()=>UpdateLightBeamVisuals(lightPowerOn && LightBeamOccluded);
+
+        void UpdateLightBeamVisuals(bool occluded)
         {
             if(surgicalSpotLight)
             {
                 surgicalSpotLight.enabled=lightPowerOn;
-                surgicalSpotLight.intensity=!lightPowerOn?0f:LightBeamOccluded?1.1f:3.2f;
+                surgicalSpotLight.intensity=!lightPowerOn?0f:occluded?1.1f:3.2f;
             }
             if(!lightSpotDisc || !lightHeadPivot || !operationSiteRoot) return;
             if(!lightPowerOn || CurrentStage!=Stage.S11 || CurrentWorkspace==WorkspacePage.Finished)
@@ -523,42 +389,44 @@ namespace ShuQi.VR
             lightSpotDisc.gameObject.SetActive(true);
             lightSpotDisc.position=origin+dir*t+Vector3.up*.003f;
             lightSpotDisc.rotation=operationSiteRoot.rotation;
-            var rend=lightSpotDisc.GetComponent<Renderer>();
-            if(rend) rend.material.color=(LightAimedAtLesion && !LightBeamOccluded)?SpotValidColor:SpotWarnColor;
+            if(!spotRenderer) spotRenderer=lightSpotDisc.GetComponent<Renderer>();
+            if(spotRenderer) spotRenderer.material.color=LightAimedAtLesion && !occluded?SpotValidColor:SpotWarnColor;
         }
 
-        string LightStatusSummary()
+        string LightStatusSummary(bool occluded)
         {
             if(!lightPowerOn) return "已关灯（病灶视野暗，不可跳过照明要求）";
-            if(LightBeamOccluded) return "光路被遮挡（可见性不足，请移开遮挡）";
-            if(!LightAimedAtLesion) return "光斑偏离病灶 "+(LightSpotError*100f).ToString("F0")+" cm（请抓上方灯柄对准上背）";
-            return "已对准上背病灶（光斑居中、无遮挡）";
+            if(occluded) return "光路被遮挡（可见性不足，请移开遮挡）";
+            if(!LightAimedAtLesion) return "护士正在重新对准术区";
+            return "护士已对准上背病灶，光路通畅";
         }
 
-        void RefreshWorkspaceAdjust()
+        void RefreshWorkspaceAdjust()=>RefreshWorkspaceAdjust(lightPowerOn && LightBeamOccluded,true);
+
+        void RefreshWorkspaceAdjust(bool occluded,bool force)
         {
             if(CurrentStage!=Stage.S11 || CurrentWorkspace!=WorkspacePage.Adjust) return;
+            bool lit=lightPowerOn && !occluded && LightAimedAtLesion;
+            bool allReady=lit && bedHeightAdjusted && BedHeightErgonomic && leftReachConfirmed && rightReachConfirmed;
+            var summary=LightStatusSummary(occluded);
+            if(!force && summary==lastLightSummary && allReady==lastAllReady) return;
             if(instrumentReachTarget) instrumentReachTarget.gameObject.SetActive(!leftReachConfirmed);
             if(handoffReachTarget) handoffReachTarget.gameObject.SetActive(!rightReachConfirmed);
             SetZoneMarkers(false);
 
-            bool allReady=LightingValid && bedHeightAdjusted && BedHeightErgonomic && leftReachConfirmed && rightReachConfirmed;
-            lastLightSummary=LightStatusSummary();
+            lastLightSummary=summary;
             lastAllReady=allReady;
-            intake.Layout("S11  调整照明与工作区",allReady?1:0,3,true);
-            intake.heading.text=allReady?"照明、台高与双手可达性已达标":"调灯、调床高并测试左右手可达性";
+            intake.Layout("S11  床高与工作区核查",allReady?1:0,3,true);
+            intake.heading.text=allReady?"照明、台高与双手可达性已达标":"调节床高并测试双手可达性";
             intake.description.text=
                 "无影灯照明    "+lastLightSummary+
                 "\n手术床高度    "+(bedHeightAdjusted?"已校准 "+FormatCm(bedHeightOffset)+(BedHeightErgonomic?"（患者/支撑/标记同步）":"（超舒适区间）"):"待升降校准（当前 "+FormatCm(bedHeightOffset)+"）")+
                 "\n双手可达性    左器械台 "+(leftReachConfirmed?"已触达":"待左手碰青色球")+"  /  右交接盘 "+(rightReachConfirmed?"已触达":"待右手碰青色球");
 
-            var labels=new[]{"下一步：分区","床高 +2.5cm","床高 -2.5cm",lightPowerOn?"测试关灯":"开启无影灯"};
-            for(int i=0;i<labels.Length && i<intake.actions.Length;i++)
-                intake.actions[i].GetComponentInChildren<UnityEngine.UI.Text>(true).text=labels[i];
-            intake.Highlight(allReady?0:!lightPowerOn?3:1);
+            intake.Highlight(allReady?0:bedHeightAdjusted && BedHeightErgonomic?-1:1);
 
-            SyncBoard("S11 调整照明与工作区",
-                "照明 "+(LightingValid?"达标":!lightPowerOn?"已关灯":LightBeamOccluded?"被遮挡":"待对焦")+"  ·  床高 "+FormatCm(bedHeightOffset)+"  ·  可达 左"+(leftReachConfirmed?"✓":"…")+"/右"+(rightReachConfirmed?"✓":"…"),
+            SyncBoard("S11 床高与工作区核查",
+                "照明 "+(lit?"达标":!lightPowerOn?"已关灯":occluded?"被遮挡":"待对焦")+"  ·  床高 "+FormatCm(bedHeightOffset)+"  ·  可达 左"+(leftReachConfirmed?"✓":"…")+"/右"+(rightReachConfirmed?"✓":"…"),
                 "遮挡、关灯或仍持物时禁止换位推进");
         }
 
@@ -575,20 +443,11 @@ namespace ShuQi.VR
                 case WorkspacePage.Adjust:
                     if(option==1) { AdjustBedHeight(BedStepMeters); return; }
                     if(option==2) { AdjustBedHeight(-BedStepMeters); return; }
-                    if(option==3)
-                    {
-                        lightPowerOn=!lightPowerOn;
-                        UpdateLightBeamVisuals();
-                        intake.Record(WorkspaceStep,lightPowerOn?"已开启手术无影灯":"已关闭手术无影灯（照明不足）");
-                        RefreshWorkspaceAdjust();
-                        intake.Notice(lightPowerOn?"无影灯已开启，请确认光斑对准上背部病灶。":"无影灯已关闭。关灯状态下不能跳过术区照明要求。",!lightPowerOn);
-                        return;
-                    }
-
+                    if(option!=0) return;
                     if(HandsHoldingAnything())
                     {
-                        if(intake.Record(WorkspaceStep,"仍握持灯柄或物品时尝试推进步骤","错误"))
-                            intake.Notice("持物锁定    请先松开灯柄或手中物品，持物时禁止切换步骤或换位。",true);
+                        if(intake.Record(WorkspaceStep,"仍持物时尝试推进步骤","错误"))
+                            intake.Notice("持物锁定    请先放下手中物品，持物时禁止切换步骤或换位。",true);
                         return;
                     }
                     if(!lightPowerOn)
@@ -606,7 +465,7 @@ namespace ShuQi.VR
                     if(!LightAimedAtLesion)
                     {
                         if(intake.Record(WorkspaceStep,"无影灯尚未对准上背部病灶即尝试继续","提示"))
-                            intake.Notice("对光未达标    请伸手握持头顶前方的青色无影灯柄，将光斑拉至上背部切口标记处。",true);
+                            intake.Notice("护士正在对准术区，请稍后复核。",true);
                         return;
                     }
                     if(!bedHeightAdjusted || !BedHeightErgonomic)
@@ -643,7 +502,6 @@ namespace ShuQi.VR
                     if(!intake.Record(WorkspaceStep,"已完成无影灯照明、台高同步调节、双手可达性及工作区分区边界核实","完成")) return;
                     zoneRuleConfirmed=true;
                     WorkspaceCompleted=true;
-                    if(lightHandle) lightHandle.isGrabbable=false;
                     SetZoneMarkers(false);
                     intake.Nurse();
                     ShowWorkspace(WorkspacePage.Finished);
@@ -662,9 +520,9 @@ namespace ShuQi.VR
             UpdateLightBeamVisuals();
             if(page==WorkspacePage.Adjust)
             {
-                intake.Content("调灯、调床高并测试左右手可达性","",
-                    (Guided?"抓头顶前方灯柄将光斑拉至上背标记处，微调床高，并用左右手分别触碰两侧青色球。":"请完成无影灯对焦、台面高度校准与两侧台面可达性确认。")+Unreviewed,
-                    "下一步：分区","床高 +2.5cm","床高 -2.5cm",lightPowerOn?"测试关灯":"开启无影灯");
+                intake.Content("调节床高并测试双手可达性","",
+                    (Guided?"护士已调灯。请微调床高，左、右手分别触碰对应的青色球。":"护士已调灯。请校准床高，检查两侧台面是否可达。")+Unreviewed,
+                    "下一步：分区","床高 +2.5cm","床高 -2.5cm");
                 RefreshWorkspaceAdjust();
                 return;
             }
@@ -675,24 +533,24 @@ namespace ShuQi.VR
             if(page==WorkspacePage.Zones)
             {
                 SetZoneMarkers(Guided);
-                intake.Layout("S11  调整照明与工作区",1,3,true);
-                SyncBoard("S11 调整照明与工作区",
+                intake.Layout("S11  床高与工作区核查",1,3,true);
+                SyncBoard("S11 床高与工作区核查",
                     "照明 达标  ·  床高 "+FormatCm(bedHeightOffset)+"  ·  双手可达 已确认",
                     "区分无菌操作近区与外围非无菌物品");
                 intake.Content("确认工作区分区与无菌接触原则",
                     "近端操作区    上背部术区  ·  D 左侧无菌器械台  ·  E 右侧交接盘与琥珀色锐器盒\n外围辅助区    C 清洁备物与手卫生区  ·  护士侧标本封装台与医疗/普通废物桶",
                     (Guided?"确认各台面与锐器盒位置，并选择进入无菌阶段后的接触边界规则。":"请选择无菌阶段的工作区接触原则。")+Unreviewed,
-                    "无菌区外请护士配合","穿戴后自取外围物品","返回调灯与台高");
+                    "无菌区外请护士配合","穿戴后自取外围物品","返回床高校准");
                 return;
             }
 
             SetZoneMarkers(false);
-            intake.Layout("S11  调整照明与工作区",2,3,true);
-            SyncBoard("S11 调整照明与工作区",
+            intake.Layout("S11  床高与工作区核查",2,3,true);
+            SyncBoard("S11 床高与工作区核查",
                 "无影灯 已对焦  ·  床高 "+FormatCm(bedHeightOffset)+"  ·  可达与分区 已核实",
                 "下一步 S12 麻醉前核查 Sign In");
             intake.Content("照明与工作区调整完成",
-                "已对光          无影灯直射上背病灶（光路无遮挡、视野清晰）\n已调床          床高 "+FormatCm(bedHeightOffset)+"（患者、双支撑、盖布与标记同步）\n已核查          左右手可达器械台与交接盘，无菌与外围边界明确\n下一步          S12  麻醉前核查 Sign In（首次团队核查）",
+                "护士调灯       无影灯已对准上背病灶（光路无遮挡、视野清晰）\n已调床          床高 "+FormatCm(bedHeightOffset)+"（患者、双支撑、盖布与标记同步）\n已核查          左右手可达器械台与交接盘，无菌与外围边界明确\n下一步          S12  麻醉前核查 Sign In（首次团队核查）",
                 "可继续首次团队核查 Sign In，或返回大厅查看本轮 S05–S11 记录（病例仍未完成）。",
                 "继续 S12 首次核查","返回大厅复盘");
         }

@@ -1,13 +1,19 @@
-using System.Linq;
+using System;
 using UnityEngine;
 using UnityEngine.UI;
 using static ShuQi.VR.ProcedureCheckpoint;
 
 namespace ShuQi.VR
 {
-    public sealed partial class LearningHallController
+    internal static class TrainingSummary
     {
-        static readonly string[] Categories={"核查","无菌","器械","组织操作","沟通"};
+        internal struct Row
+        {
+            internal int required,done,errors,issues,corrections,helps;
+            internal float seconds;
+        }
+
+        internal static readonly string[] Categories={"核查","无菌","器械","组织操作","沟通"};
         // 每一步只归入一类，避免同一事件被重复统计。异常与操作错误分列。
         internal static int Category(int n)
         {
@@ -21,7 +27,55 @@ namespace ShuQi.VR
                 default:return 0;
             }
         }
-        readonly Text[,] totals=new Text[5,7];
+        // 同一针可能有多次完成记录，只计入对应的一个位置。
+        static int StitchBit(string message)
+        {
+            if(message==null || message.Length<5 || !message.StartsWith("表层 ",StringComparison.Ordinal) || message[4]!=' ') return 0;
+            int index=message[3]-'1';
+            return index>=0 && index<3 ? 1<<index : 0;
+        }
+
+        internal static Row[] Build(TrainingRecord record,out bool skipped)
+        {
+            int batch=record.practiceBatch;
+            int start=batch>0?Starts[batch]:5,end=batch>0?Starts[batch+1]:60;
+            var rows=new Row[Categories.Length];
+            var completed=new int[end];
+            skipped=false;
+            foreach(var entry in record.events)
+            {
+                int n=Number(entry.step);
+                if(n<start || n>=end) continue;
+                ref Row row=ref rows[Category(n)];
+                switch(entry.kind)
+                {
+                    case "错误": row.errors++; break;
+                    case "异常": case "返工": row.issues++; break;
+                    case "纠正": row.corrections++; break;
+                    case "求助": row.helps++; break;
+                    case "不适用": if(n==41) skipped=true; break;
+                    case "结束": if(n==59) completed[n]=1; break;
+                    case "完成":
+                        if(n>=42 && n<=45) completed[n]|=StitchBit(entry.message);
+                        else if(n!=59) completed[n]=1;
+                        break;
+                }
+            }
+            for(int n=start;n<end;n++)
+            {
+                ref Row row=ref rows[Category(n)];
+                if(record.stepSeconds?.Length==60) row.seconds+=record.stepSeconds[n];
+                if(n==41 && skipped) continue;
+                row.required++;
+                if(completed[n]==(n>=42 && n<=45 ? 7 : 1)) row.done++;
+            }
+            return rows;
+        }
+    }
+
+    public sealed partial class LearningHallController
+    {
+        readonly Text[,] totals=new Text[TrainingSummary.Categories.Length,7];
         Text summaryHeader,summaryFooter,saveState;
         Button confirmSave,summaryHome,summaryQuit;
 
@@ -30,7 +84,7 @@ namespace ShuQi.VR
             summaryHeader=Label(panel,"SummaryTitle",0,321,2010,85,37);
             string[] names={"环节","已完成","错误","异常","纠正","求助","用时"};
             int[] columns={-834,-500,-225,12,246,482,801};
-            for(int row=-1;row<5;row++)
+            for(int row=-1;row<TrainingSummary.Categories.Length;row++)
             {
                 int y=218-(row+1)*75;
                 if(row>=0 && row%2==0)
@@ -57,47 +111,24 @@ namespace ShuQi.VR
             confirmSave.image.color=Selected;
         }
 
-        static bool StepDone(TrainingRecord r,int n)
-        {
-            var step=Code(n);
-            if(n==59) return r.events.Exists(e=>e.step==step && e.kind=="结束");
-            if(n>=42 && n<=45)
-            {
-                for(int i=1;i<=3;i++)
-                    if(!r.events.Exists(e=>e.step==step && e.kind=="完成" && e.message.StartsWith("表层 "+i+" "))) return false;
-                return true;
-            }
-            return r.events.Exists(e=>e.step==step && e.kind=="完成");
-        }
-
         void RenderSummary(TrainingRecord r)
         {
             summaryHeader.text=r.mode+Scope(r)+"    "+r.status+"    /    有效时长 "+r.elapsedSeconds.ToString("F1")+" 秒\n"+r.id;
             int batch=r.practiceBatch;
             int start=batch>0?Starts[batch]:5,end=batch>0?Starts[batch+1]:60;
-            int skipped=0;
-            for(int row=0;row<5;row++)
+            var rows=TrainingSummary.Build(r,out bool skipped);
+            for(int row=0;row<rows.Length;row++)
             {
-                float seconds=0;
-                int done=0,required=0;
-                for(int n=start;n<end;n++)
-                {
-                    if(Category(n)!=row) continue;
-                    if(r.stepSeconds?.Length==60) seconds+=r.stepSeconds[n];
-                    if(n==41 && r.events.Exists(e=>e.step=="S41" && e.kind=="不适用")) { skipped++; continue; }
-                    required++;
-                    if(StepDone(r,n)) done++;
-                }
-                int Count(string kind)=>r.events.Count(e=>e.kind==kind && Number(e.step)>=start && Number(e.step)<end && Category(Number(e.step))==row);
-                totals[row,0].text=Categories[row];
-                totals[row,1].text=required==0?"—":done+" / "+required;
-                totals[row,2].text=Count("错误").ToString();
-                totals[row,3].text=(Count("异常")+Count("返工")).ToString();
-                totals[row,4].text=Count("纠正").ToString();
-                totals[row,5].text=Count("求助").ToString();
-                totals[row,6].text=r.stepSeconds?.Length==60 && required>0?seconds.ToString("F1")+" 秒":"—";
+                var data=rows[row];
+                totals[row,0].text=TrainingSummary.Categories[row];
+                totals[row,1].text=data.required==0?"—":data.done+" / "+data.required;
+                totals[row,2].text=data.errors.ToString();
+                totals[row,3].text=data.issues.ToString();
+                totals[row,4].text=data.corrections.ToString();
+                totals[row,5].text=data.helps.ToString();
+                totals[row,6].text=r.stepSeconds?.Length==60 && data.required>0?data.seconds.ToString("F1")+" 秒":"—";
             }
-            summaryFooter.text=Code(start)+"–"+Code(end-1)+"    按步骤统计"+(skipped>0?"，S41 不适用已排除":"")+
+            summaryFooter.text=Code(start)+"–"+Code(end-1)+"    按步骤统计"+(skipped?"，S41 不适用已排除":"")+
                 "    /    分类用时不含转场    /    仅回顾训练过程，不评定临床能力";
             saveState.color=LightBlue;
             saveState.text="请确认将记录保存到本机。";

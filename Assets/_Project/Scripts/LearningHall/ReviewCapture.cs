@@ -23,6 +23,15 @@ namespace ShuQi.VR
         HallRigUI rig;
         ProcedureIntake procedure;
         bool unavailable;
+        Texture2D image;
+        Camera camera;
+
+        public void Close()
+        {
+            Flush();
+            if(image) Object.Destroy(image);
+            if(camera) Object.Destroy(camera.gameObject);
+        }
 
         static string DirectoryFor(TrainingRecord r)
         {
@@ -113,25 +122,32 @@ namespace ShuQi.VR
                 e.kind=="流程" || e.kind=="场景" || ProcedureCheckpoint.Number(e.step)==0) return;
             bool problem=e.kind=="错误" || e.kind=="异常" || e.kind=="纠正" || e.kind=="返工";
             int count=0;
-            foreach(var old in r.events) if(old.step==e.step && !string.IsNullOrEmpty(old.screenshot)) count++;
-            if(count>=6 || (count>0 && !problem && !(e.step=="S59" && e.kind=="复查" && count<3))) return;
+            int limit=problem?6:(e.step=="S59" && e.kind=="复查"?3:1);
+            for(int i=r.events.Count-1;i>=0;i--)
+            {
+                var old=r.events[i];
+                if(old.step==e.step && !string.IsNullOrEmpty(old.screenshot) && ++count>=limit) return;
+            }
             var folder=DirectoryFor(r);
             if(folder==null) return;
             var eye=rig.player.headCamera.transform;
-            var camera=new GameObject("Review keyframe").AddComponent<Camera>();
-            camera.enabled=false;
-            camera.stereoTargetEye=StereoTargetEyeMask.None;
-            camera.transform.SetPositionAndRotation(eye.position,eye.rotation);
-            camera.fieldOfView=78;
-            camera.nearClipPlane=.04f;
-            camera.farClipPlane=24;
             var previous=RenderTexture.active;
             RenderTexture target=null;
-            Texture2D image=null;
             try
             {
+                // 相机随场景销毁，读回纹理在本轮训练结束时释放。
+                if(!camera)
+                {
+                    camera=new GameObject("Review keyframe").AddComponent<Camera>();
+                    camera.enabled=false;
+                    camera.stereoTargetEye=StereoTargetEyeMask.None;
+                    camera.fieldOfView=78;
+                    camera.nearClipPlane=.04f;
+                    camera.farClipPlane=24;
+                }
+                camera.transform.SetPositionAndRotation(eye.position,eye.rotation);
                 target=RenderTexture.GetTemporary(640,400,24);
-                image=new Texture2D(640,400,TextureFormat.RGB24,false);
+                if(!image) image=new Texture2D(640,400,TextureFormat.RGB24,false);
                 camera.targetTexture=target;
                 camera.Render();
                 RenderTexture.active=target;
@@ -145,10 +161,8 @@ namespace ShuQi.VR
             finally
             {
                 RenderTexture.active=previous;
-                camera.targetTexture=null;
+                if(camera) camera.targetTexture=null;
                 if(target) RenderTexture.ReleaseTemporary(target);
-                if(image) Object.Destroy(image);
-                Object.Destroy(camera.gameObject);
             }
         }
 

@@ -34,7 +34,7 @@ namespace ShuQi.VR
             {
                 stand=new GameObject("Spawn_InitialCount").transform;
                 stand.SetParent(root,false);
-                stand.position=new Vector3(edge.x,ui.bedsideStand.position.y,edge.z-.31f);
+                stand.position=new Vector3(edge.x,ui.bedsideStand.position.y,edge.z-.26f);
             }
         }
 

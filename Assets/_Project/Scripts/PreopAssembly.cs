@@ -56,7 +56,8 @@ namespace ShuQi.VR
                 slot.item.gameObject.SetActive(false);
             }
             countBench.root.Find("NurseDelivery").gameObject.SetActive(false);
-            trayHome=handoffTray.position;
+            var surface=handoffTableRoot.Find("SM_OPR_Table_03/HandoffTableSurface").GetComponent<BoxCollider>().bounds;
+            trayHome=new Vector3(surface.max.x-.165f,handoffTray.position.y,surface.max.z-.12f);
             exchangeMark=Disc(handoffTray,"HandoffTarget",ExchangePoint,.125f,Blue,"交接");
             PreparePair();
         }
