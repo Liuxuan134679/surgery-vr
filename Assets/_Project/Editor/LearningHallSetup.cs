@@ -556,6 +556,7 @@ namespace ShuQi.Editor
                     Require(pointer && pointer.finger && !pointer.useSmoothing,"Hand UI ray missing: "+name);
                     foreach(var hand in rig.GetComponentsInChildren<Hand>(true))
                     {
+                        Require(hand.grabType==GrabType.GrabbableToHand,"Tabletop pickup must bring the item to the hand: "+name+" / "+hand.name);
                         var index=hand.fingers.Single(f=>f.fingerType==FingerEnum.index);
                         Require(!index.isMissingReferences && Vector3.Distance(index.tip.position,index.distalJoint.position)>.001f,"Index fingertip setup invalid: "+hand.name);
                         Require(index.IsPoseSaved(FingerPoseEnum.Open) && index.poseData[(int)FingerPoseEnum.Open].poseRelativeMatrix.Length==4,"Open index pose missing: "+hand.name);
