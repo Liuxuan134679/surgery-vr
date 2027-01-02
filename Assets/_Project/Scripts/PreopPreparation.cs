@@ -368,13 +368,46 @@ namespace ShuQi.VR
             }
         }
 
-        void ColorHand(int i,Color color)
+        enum GloveState { Bare, Clean, Contaminated }
+
+        struct BareHand
         {
-            foreach(var r in Side(i).GetComponentsInChildren<Renderer>(true))
+            public SkinnedMeshRenderer skin;
+            public Mesh mesh;
+            public Material material;
+            public Bounds bounds;
+            public MaterialPropertyBlock properties;
+        }
+        readonly BareHand[] bareHands=new BareHand[2];
+
+        void SetGlove(int i,GloveState state)
+        {
+            ref var original=ref bareHands[i];
+            if(!original.skin)
             {
-                if(!(r is MeshRenderer || r is SkinnedMeshRenderer) || r.GetComponentInParent<Grabbable>()) continue;
-                Tint(r,color);
+                var model=Side(i).transform.Find("Pivot/HAND/Model");
+                var skin=model?model.GetComponent<SkinnedMeshRenderer>():null;
+                if(!skin || !intake.gloveMesh || !intake.gloveMaterial)
+                    throw new InvalidOperationException("T04 手套或手部模型未配置："+SideName(i));
+                original.skin=skin;
+                original.mesh=skin.sharedMesh;
+                original.material=skin.sharedMaterial;
+                original.bounds=skin.localBounds;
+                original.properties=new MaterialPropertyBlock();
+                skin.GetPropertyBlock(original.properties);
             }
+
+            var r=original.skin;
+            bool worn=state!=GloveState.Bare;
+            r.sharedMesh=worn?intake.gloveMesh:original.mesh;
+            r.sharedMaterial=worn?intake.gloveMaterial:original.material;
+            var bounds=original.bounds;
+            // 为延长的腕口留出空间，始终从裸手包围盒计算，避免补换时累计放大。
+            if(worn) bounds.Expand(.12f);
+            r.localBounds=bounds;
+            r.SetPropertyBlock(worn || original.properties.isEmpty?null:original.properties);
+            if(state==GloveState.Contaminated) Tint(r,Red);
+            gloved[i]=state==GloveState.Clean;
         }
 
         void UpdateGloves()
@@ -391,8 +424,7 @@ namespace ShuQi.VR
                 string step=pair || GlovesReady?"S16":"S15";
                 string message=SideName(i)+"已换无菌手套"+(GlovesReady?"（X03 更换）":pair?"，双手换好":"（VR 简化，手卫生环节省略）");
                 if(!intake.Record(step,message,GlovesReady?"纠正":"完成")) return;
-                gloved[i]=true;
-                ColorHand(i,new Color(.16f,.72f,1f));
+                SetGlove(i,GloveState.Clean);
                 Tint(glovePads[i].GetComponent<Renderer>(),Mint);
                 PulseHaptic(i==0);
                 if(pair)
@@ -447,9 +479,9 @@ namespace ShuQi.VR
                     bool retry=CurrentStage==Stage.S17;
                     if(retry) countLabel.text="初次清点  "+Counted+" / "+CountTotal+" 件  |  待换套";
                     intake.Layout(retry?"X03    重新换套":"S15–S16    换手套",2,5,true);
-                    intake.Content(BothGloved?"双手已换好":retry?"暂停清点，手套接触外围区":"双手更换无菌手套",
+                    intake.Content(BothGloved?"双手已换好":retry?"暂停清点，请补换标红的手套":"双手更换无菌手套",
                         "左手    "+(gloved[0]?"已换好":"待更换")+"        右手    "+(gloved[1]?"已换好":"待更换")+
-                        "\n空手依次伸入同侧蓝色圆区，换好后手模变蓝。\nVR 简化演示，手套不能替代真实手卫生。",
+                        "\n空手依次伸入同侧蓝圈，戴好后手套呈浅蓝色。\nVR 简化演示，手套不能替代真实手卫生。",
                         BothGloved?"护士    「器械台已就绪。」":"左右顺序不限。先将手移出提示区，再伸入。","前往器械台");
                     intake.actions[0].gameObject.SetActive(!retry && BothGloved);
                     break;

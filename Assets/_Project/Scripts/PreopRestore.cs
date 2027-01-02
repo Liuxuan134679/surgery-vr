@@ -96,11 +96,7 @@ namespace ShuQi.VR
             PackTurned=CapOn=MaskOn=GlovesReady=CountConfirmed=ProductAccepted=true;
             SetGloveStation(prepBench);
             gloveArea.gameObject.SetActive(false);
-            for(int i=0;i<2;i++)
-            {
-                gloved[i]=true;
-                ColorHand(i,new Color(.16f,.72f,1f));
-            }
+            for(int i=0;i<2;i++) SetGlove(i,GloveState.Clean);
             countBench=new PreparationBench(instrumentCartRoot,intake,prepMaterial);
             SetUpCount();
             for(int i=0;i<ledger.Length;i++)

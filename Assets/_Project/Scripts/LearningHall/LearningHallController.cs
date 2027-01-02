@@ -61,10 +61,12 @@ namespace ShuQi.VR
         }
         System.Collections.IEnumerator Start()
         {
-            // Let the tracked camera receive its first pose before returning to the lobby.
+            // Hold input through the first tracked pose, including a stick held while returning from a case.
+            rig.BeginTransition();
             yield return null;
             rig.teleporter.CancelTeleport();
             rig.player.SetPosition(spawn.position,spawn.rotation);
+            rig.EndTransition();
             if(TrainingSession.OpenReviewOnReturn) { TrainingSession.OpenReviewOnReturn=false; ShowReview(); }
         }
         void Update()

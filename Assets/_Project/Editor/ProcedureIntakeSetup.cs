@@ -35,6 +35,8 @@ namespace ShuQi.Editor
                 var go=new GameObject("ProcedureIntake");
                 go.transform.SetParent(root,false);
                 var intake=go.AddComponent<ProcedureIntake>();
+                intake.gloveMesh=AssetDatabase.LoadAssetAtPath<Mesh>("Assets/_Project/art/ProcedureRoom/T04/T04_Glove.fbx");
+                intake.gloveMaterial=AssetDatabase.LoadAssetAtPath<Material>("Assets/_Project/art/ProcedureRoom/T04/T04_Glove.mat");
                 intake.forcepsTrainingMesh=AssetDatabase.LoadAssetAtPath<Mesh>("Assets/_Project/art/LearningHall/ForcepsJaws.asset");
                 intake.excisionStages=AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/ExcisionStages.prefab");
                 intake.contactRing=AssetDatabase.LoadAssetAtPath<Mesh>("Assets/_Project/art/LearningHall/PlacementRing.obj");

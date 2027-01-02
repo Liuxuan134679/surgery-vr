@@ -193,6 +193,7 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
     }
     IEnumerator Aim(Button target,bool isLeft=false)
     {
+        Check(target.isActiveAndEnabled && target.interactable,"Button not available for pointing: "+target.name);
         yield return AimAt(target.transform.position,isLeft);
         if(!rig.pointer.currTarget || (rig.pointer.currTarget!=target.gameObject && !rig.pointer.currTarget.transform.IsChildOf(target.transform)))
         {
@@ -209,8 +210,10 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
         Vector3 position=eye.position+rotation*new Vector3(isLeft?-.2f:.2f,-.25f,.4f);
         var controller=isLeft?rig.leftController:rig.rightController;
         Pose(isLeft,position,rotation); yield return new WaitForSeconds(.2f);
-        for(int i=0;i<5;i++)
+        // At a steep angle the simulated physics hand can still be following its controller after five updates.
+        for(int i=0;i<8;i++)
         {
+            if(i>=5 && Vector3.Angle(rig.pointer.transform.forward,point-rig.pointer.transform.position)<.35f) break;
             var correction=Quaternion.FromToRotation(rig.pointer.transform.forward,point-rig.pointer.transform.position);
             Pose(isLeft,position,correction*controller.rotation); yield return new WaitForSeconds(.15f);
         }
@@ -509,6 +512,30 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
         File.AppendAllText(Work+"/drills.txt","Successes: assembly +1, transfer +1, cutting +1. Basic and formal sessions unchanged.\n");
         Pass(stage);
     }
+    // Exercise inputs while the same three tracked devices survive scene changes.
+    IEnumerator CheckArrivalInput(string leg)
+    {
+        var player=rig.player;
+        var start=player.body.position;
+        Check(!HallRigUI.GameplayPaused && !rig.TrackingSuspended && rig.pointer.enabled &&
+            player.useMovement && !rig.pauseCanvas.gameObject.activeSelf,leg+" locked on arrival");
+        left.primary2DAxis=Vector2.down; Queue(); yield return new WaitForSeconds(.16f);
+        left.primary2DAxis=Vector2.zero; Queue(); yield return new WaitForSeconds(.25f);
+        float distance=Vector3.ProjectOnPlane(player.body.position-start,Vector3.up).magnitude;
+        Check(distance>.025f,leg+" left stick did not move the player");
+        player.SetPosition(start);
+
+        // A rig that missed the initial tracking state cannot detect this loss in batch mode.
+        right.isTracked=false; Queue(); yield return new WaitForSeconds(.12f);
+        Check(rig.TrackingSuspended && !rig.pointer.enabled && !player.useMovement,leg+" missed tracking loss");
+        right.isTracked=true; Trigger(true); yield return new WaitForSeconds(.12f);
+        Check(rig.TrackingSuspended && !rig.pointer.enabled,leg+" held trigger bypassed release guard");
+        Trigger(false); yield return new WaitForSeconds(.2f);
+        Check(!HallRigUI.GameplayPaused && rig.pointer.enabled && player.useMovement &&
+            !rig.pauseCanvas.gameObject.activeSelf,leg+" did not resume after release");
+        File.AppendAllText(Work+"/arrivals.txt",leg+" moved="+distance.ToString("F3")+" m, tracking and release OK\n");
+    }
+
     IEnumerator CheckIntake()
     {
         var ui=FindObjectOfType<ProcedureIntake>();
@@ -530,11 +557,17 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
             Trigger(false,leftHand); yield return new WaitForSeconds(.13f);
         }
 
+        stage="S05 sustained tracking across scene load, loss, release and locomotion";
+        CheckStation(ui.chartStand,ui.panel.transform);
+        yield return CheckArrivalInput("S05");
+        Check(!ui.Busy,"S05 input did not resume");
+        Expect(ProcedureIntake.Page.Chart);
+        Pass(stage);
+
         stage="S05 first view, case key, UI background and missing assessment";
         yield return new WaitForSeconds(.45f);
         Expect(ProcedureIntake.Page.Chart);
         File.WriteAllText(Work+"/intake.txt","Chart cam "+cam.position+" target "+ui.chartStand.position+" panel "+ui.panel.transform.position+" band "+ui.band.position);
-        CheckStation(ui.chartStand,ui.panel.transform);
         Capture("op-chart",true);
         Check(ui.diagram.GetComponentInChildren<BackDiagram>().GetComponent<CanvasRenderer>(),"Body diagram cannot render");
         Check(!ui.Moving && Distance(ui.chartStand)<.12f && ui.caseLabel.text.Contains("LIP-UB-01"),"Invalid entry pose or case");
@@ -820,17 +853,18 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
         Check(Count("S09","错误")==1 && !pre.siteRegionConfirmed,"Wrong site region passed");
         yield return PressButton(Action(ui,"上背部浅表包块区"));
         Expect(PreopCheck.SiteMarkPage.Palpate);
-        // Move right empty hand to a wrong lower-back zone (~20 cm away from the upper-back lesion).
-        Vector3 handToPalm=rig.rightController.position-rig.player.handRight.palmTransform.position;
-        Vector3 wrongTouch=sRoot.TransformPoint(new Vector3(0f,.022f,-.20f))+handToPalm;
-        Pose(false,wrongTouch,Quaternion.LookRotation(sRoot.forward,sRoot.up));
-        yield return new WaitForSeconds(.45f);
+        var wrongTouch=sRoot.TransformPoint(new Vector3(0f,.022f,-.20f));
+        yield return TouchWithIndex(false,sRoot,wrongTouch);
         Check(!pre.lesionPalpated && PreopCheck.SiteMarkPage.Palpate==pre.CurrentSiteMark && Count("S09","提示")>=1,"Wrong-zone palpation passed or gave no hint");
         Capture("op-s09-palpate",true);
-        // Move right empty hand onto LipomaStateAnchor to complete palpation.
-        handToPalm=rig.rightController.position-rig.player.handRight.palmTransform.position;
-        Vector3 lesionTouch=pre.lipomaAnchor.position+sRoot.up*.018f+handToPalm;
-        Pose(false,lesionTouch,Quaternion.LookRotation(sRoot.forward,sRoot.up));
+        // Lift off and approach the marked point from above, without dragging through the back.
+        var lesionTouch=pre.lipomaAnchor.position+sRoot.up*.018f;
+        Pose(false,rig.rightController.position+sRoot.up*.12f,sRoot.rotation);
+        yield return new WaitForSeconds(.25f);
+        Pose(false,lesionTouch+sRoot.up*.28f,sRoot.rotation);
+        yield return new WaitForSeconds(.3f);
+        Check(!pre.lesionPalpated,"Hovering above the marked point triggered palpation");
+        yield return TouchWithIndex(false,sRoot,lesionTouch);
         float waitUntil=Time.realtimeSinceStartup+2.2f;
         while(!pre.lesionPalpated && Time.realtimeSinceStartup<waitUntil) yield return null;
         Check(pre.lesionPalpated,"Physical empty-hand palpation did not detect upper-back lesion");
@@ -1322,15 +1356,30 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
         Pass(stage);
     }
     void Log(string msg)=>File.AppendAllText(Work+"/prep-debug.txt",msg+"\n");
+    // Measure the relaxed fingertip in free space. A palm pressed into the patient gives a false controller offset.
+    IEnumerator TouchWithIndex(bool leftHand,Transform site,Vector3 target)
+    {
+        var hand=leftHand?rig.player.handLeft:rig.player.handRight;
+        var controller=leftHand?rig.leftController:rig.rightController;
+        var tip=hand.fingers.Single(f=>f.fingerType==FingerEnum.index).tip;
+        Pose(leftHand,target+site.up*.28f,site.rotation);
+        yield return new WaitForSeconds(.4f);
+        Pose(leftHand,target+(controller.position-tip.position),site.rotation);
+        yield return new WaitForSeconds(.45f);
+    }
+
     IEnumerator Palm(bool leftHand,Vector3 target)
     {
         var hand=leftHand?rig.player.handLeft:rig.player.handRight;
-        var c=leftHand?rig.leftController:rig.rightController;
-        for(int n=0;n<3;n++)
-        {
-            Pose(leftHand,c.position+target-hand.palmTransform.position,c.rotation);
-            yield return new WaitForSeconds(.14f);
-        }
+        var controller=leftHand?rig.leftController:rig.rightController;
+        // Approach the pad palm down. Reusing a previous tool rotation can drive the fingers into the bench.
+        var toFollow=Quaternion.Inverse(hand.transform.rotation);
+        var followToPalm=toFollow*hand.palmTransform.rotation;
+        var rotation=Quaternion.LookRotation(Vector3.down,Vector3.forward)*Quaternion.Inverse(followToPalm);
+        var delta=rotation*Quaternion.Inverse(hand.follow.rotation);
+        var offset=delta*(hand.follow.position-controller.position)+rotation*(toFollow*(hand.palmTransform.position-hand.transform.position));
+        Pose(leftHand,target-offset,delta*controller.rotation);
+        yield return new WaitForSeconds(.42f);
     }
     IEnumerator GripPrep(Grabbable item)
     {
@@ -1398,6 +1447,29 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
         Queue();
     }
 
+    void CheckGloveModels(ProcedureIntake ui,int contaminated=-1)
+    {
+        var prefab=AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/QuestRig.prefab");
+        for(int i=0;i<2;i++)
+        {
+            var hand=i==0?rig.player.handLeft:rig.player.handRight;
+            var skin=hand.transform.Find("Pivot/HAND/Model").GetComponent<SkinnedMeshRenderer>();
+            var original=prefab.transform.Find("Camera Offset/"+hand.name+"/Pivot/HAND/Model").GetComponent<SkinnedMeshRenderer>();
+            bool worn=ui.preop.IsGloved(i) || contaminated==i;
+            Check(skin.enabled && skin.sharedMesh==(worn?ui.gloveMesh:original.sharedMesh)
+                && skin.sharedMaterial==(worn?ui.gloveMaterial:original.sharedMaterial),"Incorrect T04 mesh/material "+hand.name);
+            var props=new MaterialPropertyBlock();
+            skin.GetPropertyBlock(props);
+            Check(contaminated==i?props.GetColor("_BaseColor").r>.9f && props.GetColor("_BaseColor").g<.4f:props.isEmpty,
+                "Stale or missing contamination tint "+hand.name);
+            Check(skin.bones.Length==17 && skin.bones.All(b=>b && b.IsChildOf(hand.transform))
+                && skin.bones.Select(b=>b.name).SequenceEqual(original.bones.Select(b=>b.name)),"Hand bones changed "+hand.name);
+            var bounds=original.localBounds;
+            if(worn) bounds.Expand(.12f);
+            Check(skin.localBounds.center==bounds.center && skin.localBounds.extents==bounds.extents,"Hand bounds changed "+hand.name);
+        }
+    }
+
     IEnumerator CheckPreparation()
     {
         var ui=FindObjectOfType<ProcedureIntake>();
@@ -1458,7 +1530,8 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
         Tap("确认手部"); Expect(PreopCheck.Stage.Gloves);
         Check(pre.CapOn && pre.MaskOn && Count("S14","完成")==1,"Attire incomplete"); Pass(stage);
 
-        stage="S15-S16 same bench, pause and wrong side, independent glove contacts, hand tint";
+        stage="S15-S16 same bench, pause and wrong side, independent T04 mesh and material";
+        CheckGloveModels(ui);
         var leftPad=pre.GloveTarget(0).position;
         var rightPad=pre.GloveTarget(1).position;
         var rest=eye.position+Vector3.forward*.31f-Vector3.up*.21f;
@@ -1476,14 +1549,16 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
         yield return Palm(false,rightPad);
         Check(pre.IsGloved(1) && !pre.IsGloved(0) && !pre.BothGloved && ActionLabels(ui).Length==0,
             "Only right should be gloved "+rig.player.handRight.palmTransform.position+" target "+rightPad);
+        CheckGloveModels(ui);
         yield return Palm(false,rest+Vector3.right*.18f);
         yield return Palm(true,leftPad);
-        Check(pre.BothGloved && Count("S15","完成")==1 && Count("S16","完成")==1,"Left glove did not finish pair");
+        Check(pre.BothGloved && Count("S15","完成")==1 && Count("S16","完成")==1,"Left glove did not finish pair "+rig.player.handLeft.palmTransform.position+" target "+leftPad);
         yield return Palm(true,rest-Vector3.right*.18f);
+        CheckGloveModels(ui);
         Capture("op-gloved",true);Pass(stage);
 
         stage="S17 peripheral contact blocks counting and requires fresh glove without double completion";
-        yield return PressButton(Action(ui,"前往器械台"));
+        yield return Click(Action(ui,"前往器械台"));
         yield return new WaitForSeconds(.91f);
         Expect(PreopCheck.Stage.S17);
         CheckCart(ui);
@@ -1494,9 +1569,12 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
         Tap("提交初次");Check(!pre.CountConfirmed && pre.Counted==0,"Empty tray accepted");
         yield return Palm(false,pre.OutsideZone+Vector3.up*.03f);
         Check(!pre.IsGloved(1) && pre.IsGloved(0) && !pre.CurrentItem.isGrabbable,"Peripheral zone ignored");
+        CheckGloveModels(ui,1);
+        Capture("op-contaminated",true,lookAt:rig.player.handRight.palmTransform);
         yield return Palm(false,eye.position+new Vector3(.2f,-.22f,.3f));
         yield return Palm(false,pre.GloveTarget(1).position);
         Check(pre.BothGloved && pre.CurrentItem.isGrabbable && Count("S16","完成")==1,"Reglove not restored");
+        CheckGloveModels(ui);
         Pass(stage);
 
         stage="S17 isolated drop, replacement lineage, real grips and unique stable placement";
@@ -1769,15 +1847,14 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
         yield return WaitDemo();
         Tap("询问患者");Check(!pre.EffectConfirmed && !pre.TouchTested,"No touch passed");
         cfg.testPain=true;
-        yield return Palm(false,point+site.up*.018f);
+        yield return TouchWithIndex(false,site,point+site.up*.018f);
         Check(pre.TouchTested,"Touch not detected "+rig.player.handRight.palmTransform.position+" target "+point+" "+ui.note.text);
         Tap("询问患者"); Check(pre.PatientPaused && !pre.S27Ready,"Pain at testing ignored");
         yield return Palm(false,eye.position+eye.rotation*new Vector3(.22f,-.22f,.35f));
         Tap("呼叫指导");Tap("已缓解");
         Check(!pre.TouchTested && pre.DemoRemaining>0,"Pain recovery skipped retest");
         yield return new WaitForSeconds(pre.DemoRemaining+.25f);
-        for(int i=0;i<3 && !pre.TouchTested;i++)
-            yield return Palm(true,point+site.up*.022f);
+        yield return TouchWithIndex(true,site,point+site.up*.022f);
         Check(pre.TouchTested,"Left touch failed "+rig.player.handLeft.palmTransform.position+" target "+point+" "+ui.note.text);
         yield return Palm(true,eye.position+eye.rotation*new Vector3(-.22f,-.22f,.35f));
         Tap("询问患者");Capture("op-s25-feedback",true);
@@ -1792,9 +1869,11 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
         Check(pre.S27Ready,"Time Out not accepted "+ui.heading.text+" "+ui.note.text);
         yield return Palm(false,pre.GloveBoundary+Vector3.up*.038f);
         Check(!pre.S27Ready && !pre.BothGloved,"Peripheral contact did not revoke");
+        CheckGloveModels(ui,1);
         yield return Palm(false,eye.position+eye.rotation*new Vector3(.23f,-.18f,.24f));
         yield return Palm(false,pre.GloveTarget(1).position);
         Check(pre.BothGloved && !pre.TimeOutConfirmed,"Replacement skipped fresh Time Out");
+        CheckGloveModels(ui);
         yield return Palm(false,eye.position+eye.rotation*new Vector3(.2f,-.25f,.36f));
         ConfirmAll();Tap("提交核查");
         Check(pre.S27Ready && Count("S26","读回")==10 && Count("S24","完成")==1 && Count("S23","完成")==1,"Count or authorization mismatch");
@@ -1849,9 +1928,11 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
         {
             yield return GripPrep(p.Blade);
             yield return MoveHeld(p.Blade,p.BladeSocket.transform.position+Vector3.up*.12f,Quaternion.identity);
+            Verify(!p.LockedBlade && p.Blade.IsHeld(),"Blade snapped before reaching the mount");
             yield return MoveHeld(p.Blade,p.BladeSocket.transform.position,Quaternion.identity);
             Grip(false,false);yield return new WaitForSeconds(.35f);
             Verify(p.LockedBlade && !p.Blade.IsHeld() && !p.HandedOver,"AutoHand assembly missing");
+            Verify(Vector3.Distance(p.Blade.transform.position,p.BladeSocket.placedOffset.position)<.001f,"Blade locked off the mount");
             Tap("核对组装");
             Tap("请护士交接");
             Verify(!p.HandedOver,"Tray skipped");
@@ -1880,6 +1961,18 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
         Expect(PreopCheck.Stage.S27);
         CheckCart(ui);
         CheckReach(p.Handle.transform,p.Blade.transform);
+        yield return Palm(true,p.OutsideZone+Vector3.up*.03f);
+        Verify(p.Stopped && !p.IsGloved(0) && p.IsGloved(1),"Left glove contamination missed");
+        CheckGloveModels(ui,0);
+        var rest=rig.player.headCamera.transform.position+new Vector3(-.2f,-.22f,.3f);
+        yield return Palm(true,rest);
+        yield return Palm(true,p.GloveTarget(0).position);
+        Verify(p.BothGloved && p.Stopped,"Replacement skipped S27 review");
+        CheckGloveModels(ui);
+        yield return Palm(true,rest);
+        Tap("求助复核");
+        Tap("确认五项");
+        Pass("S27 left T04 contamination, replacement and repeated readback");
         Tap("核对组装");
         var priorBlade=p.Blade.name;
         Capture("op-s27-cart",true,lookAt:p.Handle.transform);
@@ -2248,11 +2341,13 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
         var record=TrainingSession.Current.Record;
         Check(record.events.Count(e=>e.step=="S08" && e.kind=="中止")==1 && !record.events.Any(e=>e.step=="S08" && e.kind=="完成"),"Refusal stop event or completion flag wrong");
         File.AppendAllText(Work+"/intake.txt","\n--- S08 Refusal\n"+string.Join("\n",record.events.Where(e=>e.step=="S08").Select(e=>e.step+" "+e.kind+" "+e.message)));
-        Tap("返回大厅复盘");
+        yield return PressButton(Action(ui,"返回大厅复盘"));
         deadline=Time.realtimeSinceStartup+12f;
         while(SceneManager.GetActiveScene().name!="学习大厅" && Time.realtimeSinceStartup<deadline) yield return null;
         Check(SceneManager.GetActiveScene().name=="学习大厅","Refusal return to hall timed out");
         yield return FindRig();
+        yield return CheckArrivalInput("S08 -> hall");
+        yield return Click(Button("ReviewTab0"));
         var last=HallRecords.Records.Last();
         Check(!TrainingSession.Current && hall.detailPage.activeSelf && last.status=="未完成（返回大厅）"
             && hall.detailText.text.Contains("拒绝继续手术") && !last.events.Any(e=>e.step=="S08" && e.kind=="完成"),"Refusal reason missing or marked complete in review");
@@ -2270,16 +2365,25 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
             settings.backgroundBehavior=InputSettings.BackgroundBehavior.IgnoreFocus;
             InputSystem.settings=settings;
         }
+        // Seed poses after the editor has finished its initial XR device reset.
+        yield return null;
         // Deactivate the scene simulator before registering layouts so it removes its own devices.
-        foreach(var simulator in FindObjectsOfType<XRDeviceSimulator>()) simulator.gameObject.SetActive(false);
+        foreach(var simulator in FindObjectsOfType<XRDeviceSimulator>())
+        {
+            Check(!simulator.removeOtherHMDDevices,"The simulator would remove a connected headset");
+            simulator.gameObject.SetActive(false);
+        }
         if(InputSystem.LoadLayout(nameof(XRSimulatedHMD))==null) InputSystem.RegisterLayout<XRSimulatedHMD>();
         if(InputSystem.LoadLayout(nameof(XRSimulatedController))==null) InputSystem.RegisterLayout<XRSimulatedController>();
         headDevice=InputSystem.AddDevice<XRSimulatedHMD>(); leftDevice=InputSystem.AddDevice<XRSimulatedController>(); rightDevice=InputSystem.AddDevice<XRSimulatedController>();
         InputSystem.SetDeviceUsage(leftDevice,UnityEngine.InputSystem.CommonUsages.LeftHand); InputSystem.SetDeviceUsage(rightDevice,UnityEngine.InputSystem.CommonUsages.RightHand);
-        HallRecords.Progress.leftHanded=false;
         int freeAssembly=HallRecords.Progress.assembly.attempts,freeTransfer=HallRecords.Progress.transfer.attempts,freeCut=HallRecords.Progress.cutting.attempts;
         File.WriteAllText(Work+"/grab-pointer-result.txt","");
         yield return FindRig();
+        Check(!HallRecords.Progress.leftHanded && HallRecords.Progress.benchOffset==0f &&
+            rig.pointer.finger.hand==rig.player.handRight && !rig.player.handRight.left,
+            "Startup must use right UI hand and 0 cm even with saved comfort settings");
+        Pass("Fresh play uses right UI hand and zero bench offset");
         yield return CheckHallStations();
         if(File.ReadAllText(Marker).Trim()=="procedure")
         {
@@ -2314,6 +2418,7 @@ public sealed partial class HallRuntimeCheck : MonoBehaviour
             Check(SceneManager.GetActiveScene().name=="学习大厅","Return to hall timed out");
             yield return FindRig();
             CheckStation(hall.spawn,hall.uiRoot);
+            yield return CheckArrivalInput("S59 -> S60");
             var blocks=hall.detailText.GetComponentsInChildren<Text>();
             var review=string.Concat(blocks.Select(b=>b.text));
             Check(!TrainingSession.Current && hall.detailPage.activeSelf && HallRecords.Records.Last().status=="已完成"

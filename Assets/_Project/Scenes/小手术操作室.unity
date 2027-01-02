@@ -1937,7 +1937,29 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   assessmentComplete: 1
+  patientName: "\u6797\u5B89"
+  birthDate: 1988-06-12
+  bandName: "\u6797\u5B89"
+  bandBirthDate: 1988-06-12
+  plannedProcedure: "\u6D45\u8868\u8102\u80AA\u7624\u5207\u9664\u672F"
+  plannedSite: "\u4E0A\u80CC\u90E8"
+  statedProcedure: "\u6D45\u8868\u8102\u80AA\u7624\u5207\u9664\u672F"
+  statedSite: "\u4E0A\u80CC\u90E8"
+  gloveMesh: {fileID: 1917089893891287845, guid: 59421fb33fa7963458d1774183792a94, type: 3}
+  gloveMaterial: {fileID: 2100000, guid: 4fc83c6c9afbed34f9efc9f0cc6de9eb, type: 2}
   forcepsTrainingMesh: {fileID: 4300000, guid: 8c633670a4a8a7c4eafa4e1174a5342e, type: 2}
+  field:
+    wipeOrder: 010000000200000003000000040000000500000006000000
+    dryDemoSeconds: 5
+    observeDemoSeconds: 4
+    agent: "\u793A\u6559\u6DB2 A"
+    strength: C-A
+    amount: V-A
+    pooling: 0
+    wrongLabel: 0
+    injectionPain: 0
+    testPain: 0
+    patientDistress: 0
   excisionStages: {fileID: 4229274060759330324, guid: f5fbe2576dda2d748ba80c1e67d80df6, type: 3}
   contactRing: {fileID: -2432090755550338912, guid: 651dfda225bb48a448eb83eba0452cf6, type: 3}
   excision:
@@ -1964,14 +1986,6 @@ MonoBehaviour:
     missingTeachBack: 0
   hygieneStand: {fileID: 984411358}
   exitStand: {fileID: 206064756}
-  patientName: "\u6797\u5B89"
-  birthDate: 1988-06-12
-  bandName: "\u6797\u5B89"
-  bandBirthDate: 1988-06-12
-  plannedProcedure: "\u6D45\u8868\u8102\u80AA\u7624\u5207\u9664\u672F"
-  plannedSite: "\u4E0A\u80CC\u90E8"
-  statedProcedure: "\u6D45\u8868\u8102\u80AA\u7624\u5207\u9664\u672F"
-  statedSite: "\u4E0A\u80CC\u90E8"
   rig: {fileID: 744910052}
   chartStand: {fileID: 850753106}
   bedsideStand: {fileID: 770049031}
@@ -2000,6 +2014,7 @@ MonoBehaviour:
   - {fileID: 1659804969}
   - {fileID: 683672192}
   - {fileID: 612715252}
+  preop: {fileID: 0}
 --- !u!1 &274937981
 GameObject:
   m_ObjectHideFlags: 0
@@ -5059,7 +5074,7 @@ MonoBehaviour:
     m_FontStyle: 0
     m_BestFit: 0
     m_MinSize: 10
-    m_MaxSize: 40
+    m_MaxSize: 48
     m_Alignment: 4
     m_AlignByGeometry: 0
     m_RichText: 1
@@ -6026,6 +6041,10 @@ PrefabInstance:
     - target: {fileID: 6642627890639957932, guid: 776eef72a8e6a2a4c92cd7503afff62c, type: 3}
       propertyPath: groundLayerMask.m_Bits
       value: 1024
+      objectReference: {fileID: 0}
+    - target: {fileID: 6976958438215212404, guid: 776eef72a8e6a2a4c92cd7503afff62c, type: 3}
+      propertyPath: m_RequestedTrackingOriginMode
+      value: 1
       objectReference: {fileID: 0}
     - target: {fileID: 8480777293691515268, guid: 776eef72a8e6a2a4c92cd7503afff62c, type: 3}
       propertyPath: m_Name
@@ -7234,7 +7253,7 @@ MonoBehaviour:
     m_FontStyle: 0
     m_BestFit: 0
     m_MinSize: 10
-    m_MaxSize: 40
+    m_MaxSize: 48
     m_Alignment: 3
     m_AlignByGeometry: 0
     m_RichText: 1
@@ -7954,7 +7973,7 @@ MonoBehaviour:
     m_FontStyle: 0
     m_BestFit: 0
     m_MinSize: 10
-    m_MaxSize: 40
+    m_MaxSize: 44
     m_Alignment: 3
     m_AlignByGeometry: 0
     m_RichText: 1

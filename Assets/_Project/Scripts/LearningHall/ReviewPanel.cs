@@ -71,7 +71,7 @@ namespace ShuQi.VR
             for(int i=0;i<4;i++)
             {
                 int page=i;
-                tabs[i]=ActionButton(reviewHeader.transform,"ReviewTab"+i,names[i],-160+335*i,440,310,()=>SetReviewTab(page));
+                tabs[i]=ActionButton(reviewHeader.transform,"ReviewTab"+i,names[i],-160+335*i,440,310,()=>SetReviewTab(page),108);
                 if(i!=0) bodies[i]=Box(detail,"ReviewBody"+i,0,0,0,0).gameObject;
             }
             BuildReplay(bodies[1].transform);

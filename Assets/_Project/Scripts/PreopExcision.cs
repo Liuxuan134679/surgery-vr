@@ -71,8 +71,7 @@ namespace ShuQi.VR
                     if(!InOuterZone(Side(i).palmTransform.position)) continue;
                     bool dirty=Handle.IsHeld() || Blade.IsHeld();
                     if(!BlockOperation("X03 "+SideName(i)+"手套接触外围区",dirty)) return;
-                    gloved[i]=false;
-                    ColorHand(i,Red);
+                    SetGlove(i,GloveState.Contaminated);
                     SetGloveStation(countBench);
                     ShowExcision();
                     return;

@@ -2031,22 +2031,6 @@ GameObject:
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
   m_IsActive: 1
---- !u!114 &474752533
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 474752531}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 72b4e80789254f4dbf07a438187a7190, type: 3}
-  m_Name:
-  m_EditorClassIdentifier:
-  reportMismatch: 0
-  abnormalReport: 0
-  abnormalWound: 0
-  unresolved: 0
 --- !u!4 &474752532
 Transform:
   m_ObjectHideFlags: 0
@@ -2068,6 +2052,22 @@ Transform:
   - {fileID: 615851031}
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &474752533
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 474752531}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 72b4e80789254f4dbf07a438187a7190, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  reportMismatch: 0
+  abnormalReport: 0
+  abnormalWound: 0
+  unresolved: 0
 --- !u!1 &492511707
 GameObject:
   m_ObjectHideFlags: 0
@@ -3999,6 +3999,10 @@ PrefabInstance:
     - target: {fileID: 4109745416632364563, guid: 776eef72a8e6a2a4c92cd7503afff62c, type: 3}
       propertyPath: m_LocalEulerAnglesHint.z
       value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 6976958438215212404, guid: 776eef72a8e6a2a4c92cd7503afff62c, type: 3}
+      propertyPath: m_RequestedTrackingOriginMode
+      value: 1
       objectReference: {fileID: 0}
     - target: {fileID: 8480777293691515268, guid: 776eef72a8e6a2a4c92cd7503afff62c, type: 3}
       propertyPath: m_Name

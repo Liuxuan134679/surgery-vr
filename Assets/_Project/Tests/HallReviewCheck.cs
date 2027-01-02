@@ -113,11 +113,11 @@ public sealed partial class HallRuntimeCheck
         for(int batch=1;batch<=7;batch++)
         {
             stage="S61 batch "+batch+" fresh start and preserved source";
-            Press("ReviewTab2");
-            if(batch>1) Press("SourceCase");
-            Press("Batch"+batch);
+            yield return Click(Button("ReviewTab2"));
+            if(batch>1) yield return Click(Button("SourceCase"));
+            yield return Click(Button("Batch"+batch));
             if(batch==6) Capture("practice",true);
-            Press("BeginBatch");
+            yield return Click(Button("BeginBatch"));
             var point=ProcedureCheckpoint.Find(original,batch);
             Check(TrainingSession.Current && TrainingSession.Current.Source==original,"Incorrect source");
             var child=TrainingSession.Current.Record;
@@ -132,24 +132,37 @@ public sealed partial class HallRuntimeCheck
             if(batch>=3) Check(p.SignInCompleted && p.AllSignInItemsValid && p.PackSerial==point.pack && p.inkTrail.positionCount==point.ink.Length,
                 "Missing sign-in prerequisites "+p.SignInCompleted+" "+p.PackSerial+"/"+point.pack+" ink "+p.inkTrail.positionCount+"/"+point.ink.Length+
                 " "+string.Join(" ",Enumerable.Range(0,5).Select(i=>p.GetSignInPrereqError(i,out _)))+" panel "+ui.description.text);
+            CheckGloveModels(ui);
             if(batch>=4) Check(p.S19Ready && p.Counted==9,"Invalid inventory");
             if(batch>=5) Check(p.TimeOutConfirmed && p.ExpandedDrape && p.SyringeDisposed,"Invalid field");
             if(batch>=6) Check(p.LockedBlade && p.SentForReview && p.SpecimenId=="SP-"+original.id && p.Detached && !p.CountBlocked,"Invalid wound or sample");
             if(batch==7) Check(p.SkinDone==3 && p.ReturnedCount==point.needles.Length && p.DeepDone==point.deep,"Missing sutures");
+            yield return CheckArrivalInput("S61 -> "+point.First);
             Capture("restore-"+batch,true);
+            yield return PressButton(ui.actions.First(b=>b.isActiveAndEnabled && b.interactable));
             if(batch==1)
             {
                 void Tap(string label)=>Action(ui,label).onClick.Invoke();
-                Tap("查看手术计划"); Tap("选择本例目标"); Tap("切除上背部肿物"); Tap("前往床旁");
+                Tap("选择本例目标"); Tap("切除上背部肿物"); Tap("前往床旁");
                 yield return new WaitForSeconds(.95f);
                 Tap("请说出姓名和生日"); Tap("读取患者腕带");
                 for(int i=0;i<4;i++) Tap("信息一致");
                 Tap("读回并请护士确认");
             }
             else if(batch==7) yield return CheckPost();
-            else rig.ReturnToHall();
+            else
+            {
+                rig.Pause();
+                yield return null;
+                yield return PressButton(rig.returnButton);
+                Check(TrainingSession.Current.IsLoading,"Pause menu did not start the return");
+                left.primary2DAxis=Vector2.down; Queue();
+            }
             yield return WaitScene("学习大厅");
             Check(!TrainingSession.Current && hall.detailPage.activeSelf && HallRecords.Records.Last().id==child.id,"No return to review");
+            CheckStation(hall.spawn,hall.uiRoot);
+            yield return CheckArrivalInput("S61 batch "+batch+" -> hall");
+            yield return Click(Button("ReviewTab0"));
             bool completed=batch==1 || batch==7;
             Check(child.status==(completed?"练习完成":"未完成（返回大厅）") && !child.events.Any(e=>e.step=="S07" && batch==1),"Invalid practice completion");
             Check(ProcedureCheckpoint.Find(child,1)==null && JsonUtility.ToJson(original)==snapshot,"Original overwritten or child unlocked");
@@ -162,6 +175,13 @@ public sealed partial class HallRuntimeCheck
         float end=Time.realtimeSinceStartup+12;
         while(SceneManager.GetActiveScene().name!=scene && Time.realtimeSinceStartup<end) yield return null;
         Check(SceneManager.GetActiveScene().name==scene,"No transition to "+scene);
+        if(scene=="学习大厅" && left.primary2DAxis!=Vector2.zero)
+        {
+            yield return new WaitForSeconds(.4f);
+            var arriving=FindObjectOfType<HallRigUI>();
+            Check(arriving.TrackingSuspended && !arriving.player.useMovement && !arriving.pointer.enabled,
+                "Stick held during return bypassed the release guard");
+        }
         yield return FindRig();
         yield return new WaitForSeconds(.45f);
     }

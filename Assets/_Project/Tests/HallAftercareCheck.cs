@@ -103,11 +103,13 @@ public sealed partial class HallRuntimeCheck
         Vector3 Away(bool left)=>eye.position+eye.rotation*new Vector3(left?-.22f:.22f,-.24f,.28f);
         yield return Palm(true,Away(true));
         yield return Palm(false,Away(false));
+        CheckGloveModels(ui);
         Capture("op-s52",true,lookAt:p.GloveTarget(0));
         for(int i=0;i<2;i++)
         {
             yield return Palm(i==0,p.GloveTarget(i).position);
             Check(!p.IsGloved(i) && (i==1 || p.IsGloved(1)),"Incorrect glove removal "+i+" "+ui.note.text);
+            CheckGloveModels(ui);
         }
         Tap("返回床旁观察");
         Check(!p.HandsClean && p.CurrentStage==PreopCheck.Stage.S52,"Removing gloves bypassed hand hygiene");

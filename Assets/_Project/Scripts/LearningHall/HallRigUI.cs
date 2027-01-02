@@ -5,6 +5,9 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.UI;
 using UnityEngine.XR;
+#if UNITY_EDITOR
+using UnityEngine.XR.Interaction.Toolkit.Inputs.Simulation;
+#endif
 
 namespace ShuQi.VR
 {
@@ -36,7 +39,8 @@ namespace ShuQi.VR
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         static void ResetStatics() { GameplayPaused = false; }
 
-        static InputAction Action(string name, string binding, InputActionType type = InputActionType.Button)
+        // A new rig must read levels already held across the scene load. Only the pause menu needs a new press.
+        static InputAction Action(string name, string binding, InputActionType type = InputActionType.Value)
         { var action = new InputAction(name, type, binding); action.Enable(); return action; }
 
         void Awake()
@@ -47,12 +51,12 @@ namespace ShuQi.VR
             pointer.finger=HallRecords.Progress.leftHanded?leftIndex:rightIndex;
             leftTrigger=Action("Hall UI Left", "<XRController>{LeftHand}/triggerPressed");
             rightTrigger=Action("Hall UI Right", "<XRController>{RightHand}/triggerPressed");
-            menu=Action("Hall Pause", "<XRController>{RightHand}/secondaryButton");
-            leftGrip=Action("Hall Left Grip", "<XRController>{LeftHand}/grip", InputActionType.Value);
-            rightGrip=Action("Hall Right Grip", "<XRController>{RightHand}/grip", InputActionType.Value);
-            teleportClick=Action("Hall Teleport", "<XRController>{RightHand}/primary2DAxisClick");
-            move=Action("Hall Move Neutral", "<XRController>{LeftHand}/primary2DAxis", InputActionType.Value);
-            turn=Action("Hall Turn Neutral", "<XRController>{RightHand}/primary2DAxis", InputActionType.Value);
+            menu=Action("Hall Pause", "<XRController>{RightHand}/secondaryButton", InputActionType.Button);
+            leftGrip=Action("Hall Left Grip", "<XRController>{LeftHand}/grip");
+            rightGrip=Action("Hall Right Grip", "<XRController>{RightHand}/grip");
+            teleportClick=Action("Hall Teleport", "<XRController>{RightHand}/{Primary2DAxisClick}");
+            move=Action("Hall Move Neutral", "<XRController>{LeftHand}/primary2DAxis");
+            turn=Action("Hall Turn Neutral", "<XRController>{RightHand}/primary2DAxis");
             headTracked=Action("Hall Head Tracked", "<XRHMD>/isTracked");
             leftTracked=Action("Hall Left Tracked", "<XRController>{LeftHand}/isTracked");
             rightTracked=Action("Hall Right Tracked", "<XRController>{RightHand}/isTracked");
@@ -60,17 +64,26 @@ namespace ShuQi.VR
             inputEnabled = new bool[gameplayInputs.Length];
             for(int i=0;i<gameplayInputs.Length;i++) inputEnabled[i] = gameplayInputs[i] && gameplayInputs[i].enabled;
             movingEnabled=player.useMovement;
+            wasTrigger=true; // A trigger held at startup must be released before the first click.
             resumeButton.onClick.AddListener(Resume);
             returnButton.onClick.AddListener(ReturnToHall);
             quitButton.onClick.AddListener(SaveAndQuit);
+            // Keep pause controls in front of the room's world-space panels.
+            pauseCanvas.sortingOrder=100;
             pauseCanvas.gameObject.SetActive(false); fade.alpha=0;
         }
 
         void Update()
         {
+            bool xrActive=XRSettings.isDeviceActive;
+#if UNITY_EDITOR
+            // The editor simulator persists across scenes. Real XR must be the only pose source.
+            var simulator=XRDeviceSimulator.instance;
+            if(xrActive && simulator && simulator.isActiveAndEnabled) simulator.gameObject.SetActive(false);
+#endif
             bool tracked=headTracked.IsPressed() && leftTracked.IsPressed() && rightTracked.IsPressed();
             if(tracked) seenTracking=true;
-            unsafeTracking=appPaused || focusLost || ((seenTracking || XRSettings.isDeviceActive) && !tracked);
+            unsafeTracking=appPaused || focusLost || ((seenTracking || xrActive) && !tracked);
             if(unsafeTracking) waitingForRelease=true;
             bool menuPressed=menu.IsPressed();
             if(menuPressed && !menuDown && !unsafeTracking && !Transitioning) { if(ManualPause) Resume(); else Pause(); }
@@ -88,7 +101,7 @@ namespace ShuQi.VR
 
         void UpdatePausePanel()
         {
-            bool show=unsafeTracking || waitingForRelease || ManualPause;
+            bool show=!Transitioning && (unsafeTracking || waitingForRelease || ManualPause);
             bool visible=pauseCanvas.gameObject.activeSelf;
             if(show!=visible)
             {
@@ -124,7 +137,8 @@ namespace ShuQi.VR
             else
             {
                 if(!pointer.enabled) { pointer.enabled=true; wasTrigger=trigger; }
-                if(trigger && !wasTrigger) { pointer.Press(); pressed=true; }
+                if(trigger && !wasTrigger && (!ManualPause || (pointer.currTarget && pointer.currTarget.transform.IsChildOf(pauseCanvas.transform))))
+                { pointer.Press(); pressed=true; }
                 if(!trigger && wasTrigger && pressed) { pointer.Release(); pressed=false; }
                 wasTrigger=trigger;
             }
@@ -144,7 +158,7 @@ namespace ShuQi.VR
         {
             Vector3 forward=Vector3.ProjectOnPlane(player.headCamera.transform.forward,Vector3.up).normalized;
             if(forward.sqrMagnitude<.1f) forward=Vector3.forward;
-            pauseCanvas.transform.position=player.headCamera.transform.position+forward*1.15f-Vector3.up*.08f;
+            pauseCanvas.transform.position=player.headCamera.transform.position+forward*.90f-Vector3.up*.08f;
             pauseCanvas.transform.rotation=Quaternion.LookRotation(forward,Vector3.up);
         }
         public void Pause() { ManualPause=true; saveMessage=null; CancelPointer(); PositionPauseCanvas(); }

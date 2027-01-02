@@ -40,8 +40,7 @@ namespace ShuQi.VR
             {
                 if(Vector3.Distance(Side(i).palmTransform.position,GloveBoundary)>.077f) continue;
                 RevokeTimeOut();
-                gloved[i]=false;
-                ColorHand(i,Red);
+                SetGlove(i,GloveState.Contaminated);
                 SetGloveStation(countBench);
                 gloveArea.SetPositionAndRotation(FieldTray+Vector3.up*.16f,intake.bedsideStand.rotation);
                 gloveBoundary.gameObject.SetActive(false);

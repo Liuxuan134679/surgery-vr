@@ -123,10 +123,9 @@ namespace ShuQi.VR
                 var h=Side(i);
                 if(!InOuterZone(h.palmTransform.position)) continue;
                 if(!intake.Record("S17","X03 "+SideName(i)+"手套接触外围区，暂停清点","异常")) return;
-                gloved[i]=false;
+                SetGlove(i,GloveState.Contaminated);
                 if(item && h.holdingObj==item) Quarantine("X03 污染手套持物");
                 if(item) item.isGrabbable=false;
-                ColorHand(i,Red);
                 SetGloveStation(countBench);
                 ShowPreparation();
                 return;

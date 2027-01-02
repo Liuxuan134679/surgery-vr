@@ -140,6 +140,7 @@ public sealed partial class HallRuntimeCheck
             record.events.Count(e=>e.step=="S59" && e.kind=="场景")==1,"Wrong arrival event");
         var canvas=v.transform.Find("FollowupBriefingPanel_LayoutPlaceholder/FollowupCanvas");
         CheckStation(v.transform.Find("D_PlayerStandpoints/Spawn_Followup"),canvas);
+        yield return CheckArrivalInput("S58 -> S59, batch "+record.practiceBatch);
         Button Card(string label,int index=0)
         {
             var card=canvas.Find("ActionCard_"+index).GetComponent<Button>();
@@ -170,11 +171,12 @@ public sealed partial class HallRuntimeCheck
         Pass(stage);
 
         stage="S59 physical back position, patient answer, area ray, help and recheck";
-        Tap("换位复查");
+        yield return PressButton(Card("换位复查"));
         yield return new WaitForSeconds(1.4f);
         var patch=v.transform.Find("B_BackExaminationArea/CarePlanLabel").GetComponent<Button>();
         var stand=v.transform.Find("D_PlayerStandpoints/Spawn_BackReview");
         CheckStation(stand,canvas);
+        yield return CheckArrivalInput("S59 back, batch "+record.practiceBatch);
         var delta=rig.player.headCamera.transform.position-stand.position;
         Check(patch.gameObject.activeInHierarchy && new Vector2(delta.x,delta.z).magnitude<.25f,"Back station not reached");
         Tap("核对完成",1);
@@ -205,7 +207,7 @@ public sealed partial class HallRuntimeCheck
         Tap("完成并返回");
         Check(record.status=="进行中" && !record.events.Any(e=>e.kind=="结束") && !sn.IsLoading,"Failed completion retained");
         record.elapsedSeconds=old;
-        Tap("完成并返回");
+        yield return PressButton(Card("完成并返回"));
         Check(sn.IsLoading && !sn.Complete(),"Repeated completion allowed");
         var saved=JsonUtility.FromJson<TrainingArchive>(File.ReadAllText(Path.Combine(HallRecords.SaveDirectory,"sessions.json"))).records.Single(r=>r.id==id);
         Check(saved.status==(record.practiceBatch==7?"练习完成":"已完成") && saved.events.Count(e=>e.step=="S59" && e.kind=="结束")==1 &&

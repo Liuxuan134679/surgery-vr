@@ -98,6 +98,8 @@ namespace ShuQi.VR
             BladeSocket=anchor.gameObject.AddComponent<PlacePoint>();
             BladeSocket.placedOffset=anchor;
             BladeSocket.placeRadius=.027f;
+            // 从台面上方接近时给握住保护套的手指留出空间，刀片仍锁在原接口。
+            BladeSocket.shapeOffset=Vector3.up*.022f;
             BladeSocket.grabbablePlacePoint=BladeSocket.makePlacedKinematic=false;
             BladeSocket.heldPlaceOnly=BladeSocket.forcePlace=BladeSocket.forceHandRelease=true;
             BladeSocket.parentOnPlace=BladeSocket.disableRigidbodyOnPlace=BladeSocket.disableGrabOnPlace=true;

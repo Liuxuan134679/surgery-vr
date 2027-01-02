@@ -92,6 +92,9 @@ namespace ShuQi.VR
             if (loaded) return;
             loaded = true;
             Progress = Read<HallProgress>("hall.json", ValidateProgress, out damagedProgress) ?? new HallProgress();
+            // Start each play session at the default bench and hand. Scene changes keep this session's adjustments.
+            Progress.leftHanded=false;
+            Progress.benchOffset=0f;
             // Version 1 files saved before the three drills have no per-tool records.
             Progress.assembly ??= new DrillRecord();
             Progress.transfer ??= new DrillRecord();

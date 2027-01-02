@@ -204,11 +204,7 @@ namespace ShuQi.VR
                 if(gap>.135f) armed[i]=true;
                 if(!armed[i] || gap>.095f) continue;
                 if(!intake.Record("S52",SideName(i)+(removing?"脱下手套":"完成手卫生示教"),"操作")) return;
-                if(removing)
-                {
-                    gloved[i]=false;
-                    ColorHand(i,Color.white);
-                }
+                if(removing) SetGlove(i,GloveState.Bare);
                 else washed|=1<<i;
                 Tint(glovePads[i].GetComponent<Renderer>(),Mint);
                 PulseHaptic(i==0);
@@ -279,7 +275,7 @@ namespace ShuQi.VR
             {
                 bool removing=gloved[0] || gloved[1];
                 intake.Content(removing?"双手脱套":"简化手卫生",washed==3?"双手均已完成，请回到床旁。":
-                    removing?"空手分别伸入对应金色区，完成左右手脱套。":"双手先离开提示区，再分别触碰对应蓝色区。\n完成的手变为绿色提示。","VR 简化交互，操作流程待审核。","返回床旁观察");
+                    removing?"空手分别伸入对应金色区，完成左右手脱套。":"双手先离开提示区，再分别触碰对应蓝色区。\n完成后，对应的提示区变绿。","VR 简化交互，操作流程待审核。","返回床旁观察");
             }
         }
     }

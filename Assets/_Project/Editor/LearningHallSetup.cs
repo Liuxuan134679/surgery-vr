@@ -606,6 +606,13 @@ namespace ShuQi.Editor
                         Require(intake && intake.postop!=null && intake.hygieneStand && intake.exitStand && intake.chartStand &&
                             intake.hygieneStand.name=="Spawn_HandHygiene" && intake.exitStand.name=="Spawn_Exit" &&
                             intake.chartStand.name=="Spawn_Chart","Missing or mismatched S48–S58 stations");
+                        Require(intake.gloveMesh && intake.gloveMaterial && intake.gloveMaterial.GetTexture("_BumpMap"),"Missing T04 glove mesh, material or normal map");
+                        foreach(var hand in rig.GetComponentsInChildren<Hand>(true))
+                        {
+                            var skin=hand.transform.Find("Pivot/HAND/Model")?.GetComponent<SkinnedMeshRenderer>();
+                            Require(skin && skin.sharedMesh && skin.bones.Length==17 &&
+                                skin.sharedMesh.bindposes.SequenceEqual(intake.gloveMesh.bindposes),"T04 binding mismatch: "+hand.name);
+                        }
                         Require(intake && intake.forcepsTrainingMesh && intake.forcepsTrainingMesh.blendShapeCount>0,"S19 forceps jaws missing");
                         Require(intake.field!=null && intake.field.Valid,"Invalid S19–S26 teaching settings");
                         Require(intake.excision!=null && intake.contactRing && PreopCheck.ValidStages(intake.excisionStages),"S27–S38 stage prefab incomplete");
